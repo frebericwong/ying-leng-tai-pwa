@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="lensGlass" cx="42%" cy="38%" r="62%">
+      <stop offset="0%" stop-color="#1e2429" />
+      <stop offset="55%" stop-color="#111417" />
+      <stop offset="100%" stop-color="#0b0d0e" />
+    </radialGradient>
+    <linearGradient id="amberRing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f3c266" />
+      <stop offset="50%" stop-color="#e5a93c" />
+      <stop offset="100%" stop-color="#b88122" />
+    </linearGradient>
+    <linearGradient id="emeraldFocus" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4ade80" />
+      <stop offset="100%" stop-color="#22c55e" />
+    </linearGradient>
+  </defs>
+
+  <!-- Matte Charcoal Base -->
+  <rect width="512" height="512" rx="112" fill="#0b0d0e" />
+
+  <!-- Outer Machined Lens Barrel -->
+  <circle cx="256" cy="256" r="196" fill="url(#lensGlass)" stroke="#23282d" stroke-width="4" />
+  <circle cx="256" cy="256" r="174" fill="none" stroke="#1d2226" stroke-width="2" />
+
+  <!-- Precision Degree Calibration Ticks -->
+  <g stroke="#e5a93c" stroke-linecap="round">
+    <!-- Cardinal Ticks -->
+    <line x1="256" y1="68" x2="256" y2="90" stroke-width="5" opacity="0.95" />
+    <line x1="256" y1="422" x2="256" y2="444" stroke-width="5" opacity="0.95" />
+    <line x1="68" y1="256" x2="90" y2="256" stroke-width="5" opacity="0.95" />
+    <line x1="422" y1="256" x2="444" y2="256" stroke-width="5" opacity="0.95" />
+    <!-- Diagonal Ticks (30° intervals) -->
+    <line x1="348" y1="96" x2="340" y2="110" stroke-width="3" opacity="0.45" />
+    <line x1="416" y1="164" x2="402" y2="172" stroke-width="3" opacity="0.45" />
+    <line x1="416" y1="348" x2="402" y2="340" stroke-width="3" opacity="0.45" />
+    <line x1="348" y1="416" x2="340" y2="402" stroke-width="3" opacity="0.45" />
+    <line x1="164" y1="416" x2="172" y2="402" stroke-width="3" opacity="0.45" />
+    <line x1="96" y1="348" x2="110" y2="340" stroke-width="3" opacity="0.45" />
+    <line x1="96" y1="164" x2="110" y2="172" stroke-width="3" opacity="0.45" />
+    <line x1="164" y1="96" x2="172" y2="110" stroke-width="3" opacity="0.45" />
+  </g>
+
+  <!-- Main Optical Amber Gold Ring -->
+  <circle cx="256" cy="256" r="144" fill="none" stroke="url(#amberRing)" stroke-width="10" />
+  <circle cx="256" cy="256" r="122" fill="none" stroke="#2c3238" stroke-width="3" />
+
+  <!-- Rangefinder Viewfinder Corner Brackets (Amber Gold) -->
+  <g fill="none" stroke="#e5a93c" stroke-width="8" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M174 206 L174 174 L206 174" />
+    <path d="M306 174 L338 174 L338 206" />
+    <path d="M174 306 L174 338 L206 338" />
+    <path d="M306 338 L338 338 L338 306" />
+  </g>
+
+  <!-- Leica-style Lens Index Jewel -->
+  <circle cx="358" cy="154" r="7" fill="#e5a93c" />
+
+  <!-- Emerald Focus Lock Crosshair & Horizon Level -->
+  <g stroke="url(#emeraldFocus)" fill="none" stroke-linecap="round">
+    <circle cx="256" cy="256" r="46" stroke-width="8" />
+    <!-- Horizon Level Wings -->
+    <line x1="176" y1="256" x2="198" y2="256" stroke-width="7" />
+    <line x1="314" y1="256" x2="336" y2="256" stroke-width="7" />
+    <!-- Vertical Alignment Ticks -->
+    <line x1="256" y1="192" x2="256" y2="202" stroke-width="5" opacity="0.8" />
+    <line x1="256" y1="310" x2="256" y2="320" stroke-width="5" opacity="0.8" />
+  </g>
+
+  <!-- Center Locked Target Dot -->
+  <circle cx="256" cy="256" r="13" fill="#22c55e" />
+  <circle cx="252" cy="252" r="4" fill="#bbf7d0" opacity="0.9" />
+</svg>
