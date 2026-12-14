@@ -342,7 +342,7 @@ export class PhotographyCoachEvaluator {
         1,
         'no-subject',
         'warn',
-        '將太太對入取景框中央，確保人臉清晰可見',
+        '請將人物對入取景畫面',
         '請將人物對入畫面'
       );
     }
@@ -352,7 +352,7 @@ export class PhotographyCoachEvaluator {
         1,
         'recommend-2x',
         'warn',
-        '半身街拍請切換 2x 鏡，壓縮背景兼防廣角變形',
+        '街拍請轉 2x 防變形',
         '半身街拍轉二倍鏡'
       );
     }
@@ -362,7 +362,7 @@ export class PhotographyCoachEvaluator {
         1,
         'recommend-1x-night',
         'warn',
-        '夜景人像建議用 1x 主鏡，進光量更大畫質更純淨',
+        '夜景請用 1x 主鏡',
         '夜景轉返一倍鏡'
       );
     }
@@ -372,7 +372,7 @@ export class PhotographyCoachEvaluator {
         1,
         'wide-stretch-1x',
         'alert',
-        '1x 鏡人臉落入邊緣會拉闊面型！移返中間少少或轉 2x 鏡',
+        '1x 邊緣會拉闊！移入中間或轉 2x',
         '太貼邊會拉闊，移返中間或轉二倍'
       );
     }
@@ -386,7 +386,7 @@ export class PhotographyCoachEvaluator {
         1,
         'too-far-fullbody',
         'warn',
-        '人像比例偏細，行前兩步令全身佔畫面 75%–84% 更顯高',
+        '行前兩步令全身更顯高',
         '行前少少，人像太細'
       );
     }
@@ -396,7 +396,7 @@ export class PhotographyCoachEvaluator {
         1,
         'too-close',
         'warn',
-        '鏡頭太貼近面孔，退後一步留返構圖呼吸空間',
+        '太近面孔，請退後一步',
         '退後一步，太近喇'
       );
     }
@@ -408,7 +408,7 @@ export class PhotographyCoachEvaluator {
           2,
           'cafe-too-low',
           'alert',
-          '坐枱唔好低機位仰拍！會有雙下巴兼影晒枱面雜物，拎高微俯',
+          '坐枱唔好仰拍，拎高微俯',
           '拎高少少微俯，唔好仰拍'
         );
       }
@@ -416,7 +416,7 @@ export class PhotographyCoachEvaluator {
         2,
         'pitch-hard-max',
         'alert',
-        '太低太仰喇！會影到鼻孔同雙下巴，升返部機去腰口高度',
+        '太低會影鼻孔雙下巴，拎高',
         '太低太仰喇，拎高少少'
       );
     }
@@ -426,7 +426,7 @@ export class PhotographyCoachEvaluator {
         2,
         'cafe-too-steep',
         'warn',
-        '俯角太斜（<-14°）會壓扁比例，放平少少保持 -3° 至 -8°',
+        '俯角太斜，放平少少 (-5°)',
         '太俯喇，放平少少'
       );
     }
@@ -438,7 +438,7 @@ export class PhotographyCoachEvaluator {
             2,
             'pitch-too-low',
             'warn',
-            `放低少少至腰口高度，鏡頭微仰至 +${preset.pitchMin}°~+${preset.pitchMax}° 顯大長腿`,
+            `低少少微仰 (${targetPitchDeg > 0 ? '+' : ''}${targetPitchDeg}°) 顯腿長`,
             '低少少，微仰顯腿長'
           );
         }
@@ -447,7 +447,7 @@ export class PhotographyCoachEvaluator {
             2,
             'pitch-too-low',
             'warn',
-            '坐枱角度偏仰，拎高過視線少少微俯（目標 -5°）更顯臉尖',
+            '俯角稍斜，放平至 -5°',
             '拎高少少微俯'
           );
         }
@@ -455,7 +455,7 @@ export class PhotographyCoachEvaluator {
           2,
           'pitch-too-low',
           'warn',
-          `鏡頭微微抬高少少對準目標仰角（${targetPitchDeg > 0 ? '+' : ''}${targetPitchDeg}°）`,
+          `鏡頭微抬高對準 (${targetPitchDeg > 0 ? '+' : ''}${targetPitchDeg}°)`,
           '鏡頭抬高少少'
         );
       }
@@ -466,7 +466,7 @@ export class PhotographyCoachEvaluator {
           2,
           'pitch-too-high',
           'warn',
-          '坐枱要高過視線微俯（-3° 至 -8°），而家偏高仰望，拎高部機微俯',
+          '坐枱偏仰，拎高微俯 (-5°)',
           '再拎高微俯少少'
         );
       }
@@ -474,7 +474,7 @@ export class PhotographyCoachEvaluator {
         2,
         'pitch-too-high',
         'warn',
-        `仰角多咗少少，微壓低鏡頭對入目標圈（${targetPitchDeg > 0 ? '+' : ''}${targetPitchDeg}°）`,
+        `仰角多咗，壓平至 ${targetPitchDeg > 0 ? '+' : ''}${targetPitchDeg}°`,
         '鏡頭壓平少少'
       );
     }
@@ -485,7 +485,7 @@ export class PhotographyCoachEvaluator {
         2,
         'horizon-tilt',
         'warn',
-        `水平歪咗 ${Math.abs(rollDeg).toFixed(1)}°，${dir}輕轉部機對齊水平線`,
+        `水平歪咗，${dir}扭正少少`,
         `${dir}扭正水平`
       );
     }
@@ -496,14 +496,14 @@ export class PhotographyCoachEvaluator {
       const jointPriority = ['head', 'ankles', 'knees', 'wrists', 'elbows'];
       const firstJoint = jointPriority.find((j) => chopped.includes(j)) || chopped[0];
       const jointMsgMap = {
-        head: ['小心切到頭頂！拎高少少留返 10%–15% 空間', '小心切頭頂'],
-        ankles: ['切到腳踝喇！退後半步留出腳底安全邊', '切到腳踝，退後半步'],
-        knees: ['切正膝關節最顯矮！包埋腳底或改裁大腿中段', '唔好切正膝頭'],
-        wrists: ['切到手腕關節喇，退後半步或橫移留位', '小心切到手腕'],
-        elbows: ['切到手肘邊緣，退後少少令雙手自然入框', '唔好切手肘']
+        head: ['小心切頭頂！拎高留少少位', '小心切頭頂'],
+        ankles: ['切到腳踝！退後半步留邊位', '切到腳踝，退後半步'],
+        knees: ['勿切正膝頭！包腳或移高啲', '唔好切正膝頭'],
+        wrists: ['切到手腕！退後半步或橫移', '小心切到手腕'],
+        elbows: ['切到手肘！退後少少留空間', '唔好切手肘']
       };
       const [msg, voice] = jointMsgMap[firstJoint] || [
-        '邊緣切到關節，微調距離避開禁斬位',
+        '邊緣切到關節，微調避開',
         '小心切到關節'
       ];
       return makeResult(3, 'chopped-joint', 'alert', msg, voice);
@@ -514,7 +514,7 @@ export class PhotographyCoachEvaluator {
         3,
         'edge-alert',
         'warn',
-        '頂邊太貼頭，微抬少少留返頭頂呼吸空間',
+        '頂邊太貼頭，微抬留空間',
         '頭頂太貼邊'
       );
     }
@@ -523,7 +523,7 @@ export class PhotographyCoachEvaluator {
         3,
         'edge-alert',
         'warn',
-        '底邊貼到最盡喇，退後半步留 5%–8% 邊位',
+        '底邊太貼！退後半步留邊位',
         '底邊太貼，退後半步'
       );
     }
@@ -533,7 +533,7 @@ export class PhotographyCoachEvaluator {
         3,
         'edge-alert',
         'warn',
-        `人物太貼${side}邊，橫移半步入取景安全區`,
+        `人物太貼${side}邊，移入安全區`,
         `太貼${side}邊，移入少少`
       );
     }
@@ -544,7 +544,7 @@ export class PhotographyCoachEvaluator {
           3,
           'headroom-tight',
           'warn',
-          '頭頂留白偏少，微調整留出 10%–15% 頂部空間',
+          '頭頂留白太少，拎高留空間',
           '頭頂留多啲位'
         );
       }
@@ -553,7 +553,7 @@ export class PhotographyCoachEvaluator {
           3,
           'headroom-loose',
           'warn',
-          '頭頂留太多空位，行近少少或壓低取景拉長身形',
+          '頭頂太多空位，行近或壓低',
           '頭頂太多空位'
         );
       }
@@ -565,7 +565,7 @@ export class PhotographyCoachEvaluator {
           3,
           'foot-too-high',
           'warn',
-          '腳底離底邊仲有好多空位，移近少少令腳貼底邊顯腿長',
+          '腳底仲有空位，行近更顯高',
           '腳可以再貼底少少'
         );
       }
@@ -574,7 +574,7 @@ export class PhotographyCoachEvaluator {
           3,
           'foot-too-low',
           'warn',
-          '腳底太貼底邊喇，退後半步免得切到腳尖',
+          '腳底太貼底邊，退後半步',
           '退後半步免切腳'
         );
       }
@@ -586,7 +586,7 @@ export class PhotographyCoachEvaluator {
         3,
         'head-pole',
         'alert',
-        `小心頭頂有柱／樹幹穿過！向${hintDir}移半步避開`,
+        `頭頂有柱，向${hintDir}移半步`,
         `頭頂有柱，向${hintDir}移半步`
       );
     }
@@ -600,7 +600,7 @@ export class PhotographyCoachEvaluator {
           3,
           'passerby',
           'warn',
-          '後面有路人行緊入鏡，等一兩秒避開先影',
+          '有路人入鏡，請稍等兩秒',
           '後面有路人，等兩秒'
         );
       }
@@ -615,7 +615,7 @@ export class PhotographyCoachEvaluator {
         3,
         'stiff-pose',
         'warn',
-        '企姿有啲似證件相，叫太太側身 30°、前腳微伸向鏡頭即顯瘦！',
+        '站姿偏直，側身三十度更顯瘦',
         '側身三十度會更顯瘦'
       );
     }
@@ -628,7 +628,7 @@ export class PhotographyCoachEvaluator {
           4,
           'lighting-backlight',
           'alert',
-          '大逆光會影成黑面！叫太太轉身 45° 面向光線，或退入簷篷陰影',
+          '大逆光！轉身向光或按略過',
           '背光太強，轉身面向光線'
         );
       }
@@ -638,7 +638,7 @@ export class PhotographyCoachEvaluator {
           4,
           'lighting-split',
           'warn',
-          `陰陽臉一邊光一邊暗，叫太太個頭輕輕擰向${brighter}邊光源`,
+          `面光一光一黑，擰向${brighter}邊`,
           `面光不均，擰向${brighter}邊`
         );
       }
@@ -647,7 +647,7 @@ export class PhotographyCoachEvaluator {
           4,
           'lighting-toplight',
           'warn',
-          '正午頂光眼窩有熊貓眼陰影，叫太太下巴微抬或行入樹蔭／騎樓底',
+          '頂光太硬，行入陰影或抬下巴',
           '頂光太硬，行入樹蔭位'
         );
       }
@@ -656,7 +656,7 @@ export class PhotographyCoachEvaluator {
           4,
           'lighting-underexposed',
           'warn',
-          '面部太暗欠曝，轉向明亮窗邊／街燈位置再拍',
+          '面部太暗，請轉向光線位置',
           '面太暗，面向光線位'
         );
       }
@@ -668,7 +668,7 @@ export class PhotographyCoachEvaluator {
         5,
         'blinking',
         'warn',
-        '偵測到眨緊眼，等開眼穩定即刻連拍',
+        '眨緊眼，等開眼穩定即連拍',
         '等開眼先影',
         false
       );
@@ -679,7 +679,7 @@ export class PhotographyCoachEvaluator {
         5,
         'need-smile',
         'warn',
-        '已對準！叫太太俾個自然微笑即觸發 3 連拍',
+        '已對準！自然微笑即觸發連拍',
         '微笑少少即影',
         false
       );
@@ -688,8 +688,8 @@ export class PhotographyCoachEvaluator {
     if (!isStable) {
       const msg =
         sceneMode === 'night'
-          ? '夜景模式請雙手拎穩部機唔好手震，鎖定中…'
-          : '全部達標！拎穩部機半秒即自動 3 連拍…';
+          ? '夜景模式請拎穩部機，鎖定中…'
+          : '保持開眼同穩定，準備 3 連拍';
       return makeResult(5, 'stabilizing', 'warn', msg, '拎穩部機', false);
     }
 
@@ -697,7 +697,7 @@ export class PhotographyCoachEvaluator {
       5,
       'ready-burst',
       'ok',
-      '構圖、光線、開眼全達標！保持穩定 3 連拍中…',
+      '構圖光線開眼全達標！3 連拍中…',
       '達標，影喇',
       true
     );

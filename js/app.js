@@ -12,6 +12,7 @@ const APP_URL_FALLBACK = 'https://frebericwong.github.io/ying-leng-tai-pwa/';
 const dom = {
   // Stage & video/canvases
   stage: document.getElementById('viewfinder-stage'),
+  viewfinderViewport: document.getElementById('viewfinder-viewport'),
   cameraVideo: document.getElementById('camera-video'),
   simCanvas: document.getElementById('sim-canvas'),
   arHudCanvas: document.getElementById('ar-hud-canvas'),
@@ -23,6 +24,7 @@ const dom = {
   pitchVal: document.getElementById('pitch-val'),
   rollVal: document.getElementById('roll-val'),
   offlineBadge: document.getElementById('offline-badge'),
+  btnHudMode: document.getElementById('btn-hud-mode'),
   btnAudioMode: document.getElementById('btn-audio-mode'),
   btnCalibrateZero: document.getElementById('btn-calibrate-zero'),
   btnInstallGuide: document.getElementById('btn-install-guide'),
@@ -33,6 +35,7 @@ const dom = {
   stageLabel: document.getElementById('stage-label'),
   coachCueText: document.getElementById('coach-cue-text'),
   btnSkipLighting: document.getElementById('btn-skip-lighting'),
+  btnHideCoach: document.getElementById('btn-hide-coach'),
   burstStatusPill: document.getElementById('burst-status-pill'),
   burstStatusText: document.getElementById('burst-status-text'),
 
@@ -123,6 +126,8 @@ const state = {
   mode: 'idle', // 'idle' | 'camera' | 'sim'
   sceneMode: 'fullbody',
   focalMode: '1x',
+  hudMode: 'minimal', // 'minimal' | 'clean'
+  coachHidden: false,
   autoBurstEnabled: true,
   requireSmile: false,
   skipLighting: false,
@@ -255,27 +260,61 @@ function updateOfflineUi({ state: cacheState, cachedCount, totalCount, label }) 
 
 function refreshTopBadge() {
   if (!dom.offlineBadge) return;
+  const cvStatus = cvEngine.getStatus?.() || {};
+  const delegateTag = cvStatus.delegate && cvStatus.delegate !== 'NONE'
+    ? ` · ${cvStatus.delegate}`
+    : '';
   if (state.offlineReady) {
     dom.offlineBadge.dataset.state = 'ready';
-    const cvStatus = cvEngine.getStatus?.() || {};
-    const delegateTag = cvStatus.delegate && cvStatus.delegate !== 'NONE'
-      ? ` · ${cvStatus.delegate}`
-      : '';
-    dom.offlineBadge.textContent = `✓ 離線 AI 就緒${delegateTag}`;
+    dom.offlineBadge.textContent = '✓ AI';
+    dom.offlineBadge.title = `離線 AI 模型就緒${delegateTag}`;
   } else {
     dom.offlineBadge.dataset.state = 'checking';
-    dom.offlineBadge.textContent = '⏳ 離線準備中';
+    dom.offlineBadge.textContent = '⏳ AI';
+    dom.offlineBadge.title = cvStatus.message || '正在檢查離線 AI 模型...';
   }
 }
 
 function updateAudioButtonUi() {
-  const labels = {
-    voice: '🎧 粵語',
-    chime: '🔔 提示音',
-    mute: '🔇 靜音'
+  const icons = {
+    voice: '🎧',
+    chime: '🔔',
+    mute: '🔇'
   };
-  dom.btnAudioMode.textContent = labels[state.audioMode] || '🎧 粵語';
+  const labels = {
+    voice: '切換語音提示模式（目前：粵語）',
+    chime: '切換語音提示模式（目前：提示音）',
+    mute: '切換語音提示模式（目前：靜音）'
+  };
+  dom.btnAudioMode.textContent = icons[state.audioMode] || '🎧';
+  dom.btnAudioMode.setAttribute('aria-label', labels[state.audioMode] || '切換語音提示模式');
+  dom.btnAudioMode.title = labels[state.audioMode] || '切換語音提示模式';
   dom.btnAudioMode.classList.toggle('is-active', state.audioMode !== 'mute');
+}
+
+function applyHudMode(mode) {
+  state.hudMode = mode === 'clean' ? 'clean' : 'minimal';
+  hud.setHudMode?.(state.hudMode);
+
+  if (state.hudMode === 'clean') {
+    state.coachHidden = true;
+    if (dom.coachCapsule) dom.coachCapsule.hidden = true;
+    if (dom.btnHudMode) {
+      dom.btnHudMode.textContent = '👁️ 淨畫面';
+      dom.btnHudMode.classList.add('is-active');
+      dom.btnHudMode.setAttribute('aria-pressed', 'true');
+    }
+  } else {
+    state.coachHidden = false;
+    if (dom.coachCapsule) dom.coachCapsule.hidden = false;
+    if (dom.btnHudMode) {
+      dom.btnHudMode.textContent = '👁️ 輔助';
+      dom.btnHudMode.classList.remove('is-active');
+      dom.btnHudMode.setAttribute('aria-pressed', 'false');
+    }
+  }
+
+  resizeCanvases();
 }
 
 function syncSimControlsFromState() {
@@ -433,7 +472,9 @@ function stopCameraStream() {
 }
 
 function resizeCanvases() {
-  const rect = dom.stage.getBoundingClientRect();
+  const target = dom.viewfinderViewport || dom.stage;
+  if (!target) return;
+  const rect = target.getBoundingClientRect();
   const w = Math.max(1, Math.round(rect.width));
   const h = Math.max(1, Math.round(rect.height));
   hud.resize(w, h);
@@ -480,7 +521,7 @@ function ensureRenderLoop() {
             state.cvAnalyzing = true;
             maybeRes
               .then((res) => {
-                if (res) state.lastCvResult = res;
+                if (state.mode === 'camera' && res) state.lastCvResult = res;
               })
               .catch(() => {})
               .finally(() => {
@@ -632,6 +673,13 @@ async function startCameraMode() {
     await dom.cameraVideo.play().catch(() => {});
 
     state.mode = 'camera';
+    state.lastCvResult = null;
+    state.lastEvalResult = null;
+    state.lastCueId = null;
+    state.wasAligned = false;
+    cvEngine.resetState?.();
+    evaluator.resetSession();
+
     dom.startupModal.hidden = true;
     dom.cameraVideo.hidden = false;
     dom.simCanvas.hidden = true;
@@ -673,12 +721,20 @@ function startSimulationMode() {
   stopCameraStream();
 
   state.mode = 'sim';
+  state.lastCvResult = null;
+  state.lastEvalResult = null;
+  state.lastCueId = null;
+  state.wasAligned = false;
+  cvEngine.resetState?.();
+  evaluator.resetSession();
+
   dom.startupModal.hidden = true;
   dom.cameraVideo.hidden = true;
   dom.simCanvas.hidden = false;
   dom.simDrawer.hidden = false;
-  dom.simDrawer.classList.remove('is-collapsed');
-  dom.simDrawerChevron.textContent = '▼';
+  const collapseDrawer = window.innerWidth < 520;
+  dom.simDrawer.classList.toggle('is-collapsed', collapseDrawer);
+  dom.simDrawerChevron.textContent = collapseDrawer ? '▲' : '▼';
 
   dom.sourceSwitchIcon.textContent = '📷';
   dom.sourceSwitchLabel.textContent = '轉實體鏡頭';
@@ -1133,6 +1189,16 @@ function wireEvents() {
   dom.btnOpenInstallFromStart.addEventListener('click', openInstallModal);
 
   // Top Bar actions
+  if (dom.btnHudMode) {
+    dom.btnHudMode.addEventListener('click', () => {
+      if (state.hudMode === 'minimal' && state.coachHidden) {
+        applyHudMode('minimal');
+        return;
+      }
+      applyHudMode(state.hudMode === 'minimal' ? 'clean' : 'minimal');
+    });
+  }
+
   dom.btnAudioMode.addEventListener('click', () => {
     audio.unlockInGesture();
     const order = ['voice', 'chime', 'mute'];
@@ -1152,13 +1218,15 @@ function wireEvents() {
       imu.calibrateZero();
       state.calibrated = true;
       dom.btnCalibrateZero.classList.add('is-active');
-      dom.btnCalibrateZero.textContent = '⚖️ 已校零';
+      dom.btnCalibrateZero.setAttribute('aria-pressed', 'true');
+      dom.btnCalibrateZero.title = '已校零（再按重設為出廠水平基準）';
       showToast('已把目前握持角度設為 0° 水平參考（再按重設）');
     } else {
       imu.resetCalibration();
       state.calibrated = false;
       dom.btnCalibrateZero.classList.remove('is-active');
-      dom.btnCalibrateZero.textContent = '⚖️ 零點校正';
+      dom.btnCalibrateZero.setAttribute('aria-pressed', 'false');
+      dom.btnCalibrateZero.title = '水平與仰角零點校正';
       showToast('已重設為出廠水平基準');
     }
   });
@@ -1180,12 +1248,21 @@ function wireEvents() {
     showToast(`請手動複製：${url}`, 3500);
   });
 
-  // Guidance capsule skip-lighting escape hatch
+  // Guidance capsule skip-lighting & hide controls
   dom.btnSkipLighting.addEventListener('click', () => {
     state.skipLighting = true;
     dom.btnSkipLighting.hidden = true;
     showToast('已略過光線警告，繼續對準開眼與穩定鎖');
   });
+
+  if (dom.btnHideCoach) {
+    dom.btnHideCoach.addEventListener('click', () => {
+      state.coachHidden = true;
+      if (dom.coachCapsule) dom.coachCapsule.hidden = true;
+      resizeCanvases();
+      showToast('已隱藏構圖提示列，再按頂部 👁️ 即可喚回', 2000);
+    });
+  }
 
   // Scene & Focal controls
   dom.scenePills.forEach((pill) => {
@@ -1344,7 +1421,11 @@ function wireEvents() {
 
 async function boot() {
   wireEvents();
+  if (getInstallEnvironment().isStandalone && dom.btnInstallGuide) {
+    dom.btnInstallGuide.hidden = true;
+  }
   updateAudioButtonUi();
+  applyHudMode('minimal');
   applySceneMode('fullbody', { autoAdjustFocal: false });
   resizeCanvases();
 

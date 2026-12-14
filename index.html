@@ -20,40 +20,105 @@
 </head>
 <body>
   <div id="app-shell">
-    <!-- Fullscreen Camera & HUD Stage -->
+    <!-- 3-Zone Zero-Overlap Pro Camera Stage -->
     <main id="viewfinder-stage" aria-label="相機取景器">
-      <video id="camera-video" playsinline muted autoplay></video>
-      <canvas id="sim-canvas" hidden></canvas>
-      <canvas id="ar-hud-canvas"></canvas>
-      <div id="shutter-flash" aria-hidden="true"></div>
-
-      <!-- Top Camera Status Bar -->
+      <!-- Zone 1: Top Camera Status Bar (Outside Viewport, Single-Line) -->
       <header class="top-bar">
         <div class="top-status-cluster">
           <div id="angle-readout" class="telemetry-pill" aria-live="off">
-            仰角 <span id="pitch-val">+0.0°</span> · 水平 <span id="roll-val">0.0°</span>
+            <span id="pitch-val">+0.0°</span> · 平 <span id="roll-val">0.0°</span>
           </div>
-          <div id="offline-badge" class="status-badge" data-state="checking">
-            ⏳ 離線準備中
+          <div id="offline-badge" class="status-badge" data-state="checking" title="正在檢查離線 AI 模型...">
+            ⏳ AI
           </div>
         </div>
 
         <div class="top-actions-cluster">
-          <button type="button" id="btn-audio-mode" class="top-btn" aria-label="切換語音提示模式">
-            🎧 粵語
+          <button type="button" id="btn-hud-mode" class="top-btn" aria-label="切換取景輔助或淨畫面" aria-pressed="false">
+            👁️ 輔助
           </button>
-          <button type="button" id="btn-calibrate-zero" class="top-btn" aria-label="水平與仰角零點校正">
-            ⚖️ 零點校正
+          <button type="button" id="btn-audio-mode" class="top-btn" aria-label="切換語音提示模式" title="切換語音提示模式">
+            🎧
           </button>
-          <button type="button" id="btn-install-guide" class="top-btn" aria-label="放上 iPhone 主畫面教學">
-            📲 放上桌面
+          <button type="button" id="btn-calibrate-zero" class="top-btn" aria-label="水平與仰角零點校正" title="水平與仰角零點校正" aria-pressed="false">
+            ⚖️
+          </button>
+          <button type="button" id="btn-install-guide" class="top-btn" aria-label="放上 iPhone 主畫面教學" title="放上 iPhone 主畫面教學">
+            📲
           </button>
         </div>
       </header>
 
-      <!-- Single-Priority Guidance Capsule -->
-      <section id="coach-capsule" class="coach-capsule" aria-live="polite" data-severity="warn">
-        <div class="stage-row">
+      <!-- Zone 2: Unobstructed Camera Viewport -->
+      <div id="viewfinder-viewport" class="viewfinder-viewport">
+        <video id="camera-video" playsinline muted autoplay></video>
+        <canvas id="sim-canvas" hidden></canvas>
+        <canvas id="ar-hud-canvas"></canvas>
+        <div id="shutter-flash" aria-hidden="true"></div>
+
+        <!-- Burst Active Pill -->
+        <div id="burst-status-pill" class="burst-pill" hidden>
+          <span class="burst-dot"></span>
+          <span id="burst-status-text">自動 3 連拍中 1/3</span>
+        </div>
+
+        <!-- Toast Feedback Banner -->
+        <div id="toast-banner" class="toast-banner" role="status" aria-live="polite" hidden></div>
+
+        <!-- Simulation Control Drawer (Simulation Mode Only) -->
+        <aside id="sim-drawer" class="sim-drawer" hidden>
+          <div class="sim-drawer-header">
+            <button type="button" id="btn-toggle-sim-drawer" class="sim-drawer-toggle">
+              🎛️ 模擬調校（試玩 Stage 1–5） <span id="sim-drawer-chevron">▲</span>
+            </button>
+            <button type="button" id="btn-sim-reset-ideal" class="sim-reset-btn">
+              🎯 重設達標角度
+            </button>
+          </div>
+          <div id="sim-drawer-body" class="sim-drawer-body">
+            <div class="sim-grid">
+              <label class="sim-field">
+                <span>距離 <strong id="sim-distance-val">1.00</strong></span>
+                <input type="range" id="sim-distance" min="0.55" max="1.65" step="0.05" value="1.00">
+              </label>
+              <label class="sim-field">
+                <span>左右偏移 <strong id="sim-offset-x-val">0.00</strong></span>
+                <input type="range" id="sim-offset-x" min="-0.38" max="0.38" step="0.02" value="0.00">
+              </label>
+              <label class="sim-field">
+                <span>模擬仰角 <strong id="sim-pitch-val">+5.0°</strong></span>
+                <input type="range" id="sim-pitch" min="-16" max="16" step="0.5" value="5.0">
+              </label>
+              <label class="sim-field">
+                <span>模擬水平 <strong id="sim-roll-val">0.0°</strong></span>
+                <input type="range" id="sim-roll" min="-12" max="12" step="0.5" value="0.0">
+              </label>
+              <label class="sim-field sim-field-wide">
+                <span>光線環境</span>
+                <select id="sim-lighting">
+                  <option value="ok">正常順光／柔光（OK）</option>
+                  <option value="backlight">大逆光黑面（&gt;2.4 EV）</option>
+                  <option value="split">陰陽臉側光</option>
+                  <option value="toplight">正午頂光熊貓眼</option>
+                  <option value="underexposed">環境過暗</option>
+                </select>
+              </label>
+            </div>
+            <div class="sim-toggles">
+              <button type="button" id="sim-blink" class="sim-chip" aria-pressed="false">😑 眨眼測試</button>
+              <button type="button" id="sim-head-pole" class="sim-chip" aria-pressed="false">🚧 頭頂柱測試</button>
+              <button type="button" id="sim-passerby" class="sim-chip" aria-pressed="false">🚶 路人經過測試</button>
+              <button type="button" id="sim-stiff" class="sim-chip" aria-pressed="false">🧍 僵硬站姿</button>
+              <button type="button" id="sim-smile" class="sim-chip is-active" aria-pressed="true">😊 自然微笑</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Zone 3: Bottom Pro Camera Control Deck (Outside Viewport) -->
+      <footer class="bottom-deck">
+        <!-- Single-Priority Docked Guidance Capsule -->
+        <section id="coach-capsule" class="coach-capsule" aria-live="polite" data-severity="warn">
           <div id="stage-dots" class="stage-dots" aria-label="構圖階段 1 至 5">
             <span class="stage-dot" data-stage="1">1</span>
             <span class="stage-dot" data-stage="2">2</span>
@@ -61,76 +126,18 @@
             <span class="stage-dot" data-stage="4">4</span>
             <span class="stage-dot" data-stage="5">5</span>
           </div>
-          <span id="stage-label" class="stage-label">準備取景</span>
+          <span id="stage-label" class="sr-only">準備取景</span>
+          <p id="coach-cue-text" class="coach-cue-text">
+            請選擇「開始影相」或「模擬預覽模式」啟動構圖教練
+          </p>
           <button type="button" id="btn-skip-lighting" class="skip-lighting-btn" hidden>
-            略過光線繼續
+            略過
           </button>
-        </div>
-        <p id="coach-cue-text" class="coach-cue-text">
-          請選擇「開始影相」或「模擬預覽模式」啟動構圖教練
-        </p>
-      </section>
-
-      <!-- Burst Active Pill -->
-      <div id="burst-status-pill" class="burst-pill" hidden>
-        <span class="burst-dot"></span>
-        <span id="burst-status-text">自動 3 連拍中 1/3</span>
-      </div>
-
-      <!-- Toast Feedback Banner -->
-      <div id="toast-banner" class="toast-banner" role="status" aria-live="polite" hidden></div>
-
-      <!-- Simulation Control Drawer (Simulation Mode Only) -->
-      <aside id="sim-drawer" class="sim-drawer" hidden>
-        <div class="sim-drawer-header">
-          <button type="button" id="btn-toggle-sim-drawer" class="sim-drawer-toggle">
-            🎛️ 模擬調校（試玩 Stage 1–5） <span id="sim-drawer-chevron">▲</span>
+          <button type="button" id="btn-hide-coach" class="hide-coach-btn" aria-label="隱藏構圖提示列" title="隱藏提示列">
+            ✕
           </button>
-          <button type="button" id="btn-sim-reset-ideal" class="sim-reset-btn">
-            🎯 重設達標角度
-          </button>
-        </div>
-        <div id="sim-drawer-body" class="sim-drawer-body">
-          <div class="sim-grid">
-            <label class="sim-field">
-              <span>距離 <strong id="sim-distance-val">1.00</strong></span>
-              <input type="range" id="sim-distance" min="0.55" max="1.65" step="0.05" value="1.00">
-            </label>
-            <label class="sim-field">
-              <span>左右偏移 <strong id="sim-offset-x-val">0.00</strong></span>
-              <input type="range" id="sim-offset-x" min="-0.38" max="0.38" step="0.02" value="0.00">
-            </label>
-            <label class="sim-field">
-              <span>模擬仰角 <strong id="sim-pitch-val">+5.0°</strong></span>
-              <input type="range" id="sim-pitch" min="-16" max="16" step="0.5" value="5.0">
-            </label>
-            <label class="sim-field">
-              <span>模擬水平 <strong id="sim-roll-val">0.0°</strong></span>
-              <input type="range" id="sim-roll" min="-12" max="12" step="0.5" value="0.0">
-            </label>
-            <label class="sim-field sim-field-wide">
-              <span>光線環境</span>
-              <select id="sim-lighting">
-                <option value="ok">正常順光／柔光（OK）</option>
-                <option value="backlight">大逆光黑面（&gt;2.4 EV）</option>
-                <option value="split">陰陽臉側光</option>
-                <option value="toplight">正午頂光熊貓眼</option>
-                <option value="underexposed">環境過暗</option>
-              </select>
-            </label>
-          </div>
-          <div class="sim-toggles">
-            <button type="button" id="sim-blink" class="sim-chip" aria-pressed="false">😑 眨眼測試</button>
-            <button type="button" id="sim-head-pole" class="sim-chip" aria-pressed="false">🚧 頭頂柱測試</button>
-            <button type="button" id="sim-passerby" class="sim-chip" aria-pressed="false">🚶 路人經過測試</button>
-            <button type="button" id="sim-stiff" class="sim-chip" aria-pressed="false">🧍 僵硬站姿</button>
-            <button type="button" id="sim-smile" class="sim-chip is-active" aria-pressed="true">😊 自然微笑</button>
-          </div>
-        </div>
-      </aside>
+        </section>
 
-      <!-- Bottom Pro Camera Control Deck -->
-      <footer class="bottom-deck">
         <!-- Scene Mode Selector -->
         <div class="scene-strip" role="tablist" aria-label="拍攝場景模式">
           <button type="button" class="scene-pill is-active" data-scene="fullbody" role="tab" aria-selected="true">

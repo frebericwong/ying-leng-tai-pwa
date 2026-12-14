@@ -124,6 +124,8 @@ export class OnDeviceCvEngine {
     this._prevPoseDims = null;
     this._passerbyStreak = 0;
     this._passerbyClearStreak = 0;
+    this._noPoseStreak = 0;
+    this._strictFaceVerified = false;
 
     // Thermal guard
     this._slowFrameStreak = 0;
@@ -134,6 +136,24 @@ export class OnDeviceCvEngine {
 
   getStatus() {
     return { ...this._status };
+  }
+
+  resetState() {
+    this._latestResult = createEmptyResult(0, this._thermalThrottled);
+    this._poseHeadBbox = null;
+    this._lastFaceCrop = null;
+    this._earHistory = [];
+    this._latestMask = null;
+    this._prevPoseLuma = null;
+    this._prevPoseDims = null;
+    this._passerbyStreak = 0;
+    this._passerbyClearStreak = 0;
+    this._noPoseStreak = 0;
+    this._strictFaceVerified = false;
+    this._lastPoseRunMs = -Infinity;
+    this._lastFaceRunMs = -Infinity;
+    this._bgCycleCount = 0;
+    this._nextTask = 'pose';
   }
 
   _setStatus(state, delegate, message) {
@@ -194,9 +214,9 @@ export class OnDeviceCvEngine {
             },
             runningMode: 'VIDEO',
             numPoses: 1,
-            minPoseDetectionConfidence: 0.5,
-            minPosePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5,
+            minPoseDetectionConfidence: 0.58,
+            minPosePresenceConfidence: 0.58,
+            minTrackingConfidence: 0.55,
             outputSegmentationMasks: true
           });
 
@@ -207,9 +227,9 @@ export class OnDeviceCvEngine {
             },
             runningMode: 'VIDEO',
             numFaces: 1,
-            minFaceDetectionConfidence: 0.45,
-            minFacePresenceConfidence: 0.45,
-            minTrackingConfidence: 0.45,
+            minFaceDetectionConfidence: 0.65,
+            minFacePresenceConfidence: 0.65,
+            minTrackingConfidence: 0.62,
             outputFaceBlendshapes: true
           });
 
@@ -442,6 +462,7 @@ export class OnDeviceCvEngine {
       }
 
       if (!lm || lm.length < 33) {
+        this._noPoseStreak += 1;
         this._latestResult.poseDetected = false;
         this._latestResult.landmarks = null;
         this._latestResult.choppedJoints = [];
@@ -450,7 +471,19 @@ export class OnDeviceCvEngine {
         this._latestResult.bodyHeightRatio = null;
         this._latestResult.stiffPose = false;
         this._poseHeadBbox = null;
+
+        if (
+          this._noPoseStreak >= 2 &&
+          this._latestResult.faceBbox &&
+          this._latestResult.faceBbox.h > 0.45 &&
+          !this._strictFaceVerified
+        ) {
+          this._clearFaceState();
+        } else if (!this._latestResult.faceDetected) {
+          this._latestResult.headTopY = null;
+        }
       } else {
+        this._noPoseStreak = 0;
         this._latestResult.poseDetected = true;
         this._latestResult.landmarks = lm.map((p) => ({
           x: p.x,
@@ -716,21 +749,58 @@ export class OnDeviceCvEngine {
     const mpTs = Math.max(Math.round(timestampMs), this._lastFaceTs + 1);
     this._lastFaceTs = mpTs;
 
+    let faceResult = null;
     try {
-      const faceResult = this._faceLandmarker.detectForVideo(this._faceCanvas, mpTs);
+      faceResult = this._faceLandmarker.detectForVideo(this._faceCanvas, mpTs);
       const flm = faceResult?.faceLandmarks?.[0];
 
       if (!flm || flm.length < 468) {
-        this._latestResult.faceDetected = false;
-        this._latestResult.faceCenter = null;
-        this._latestResult.faceBbox = null;
-        this._latestResult.ear = null;
-        this._latestResult.isBlinking = false;
-        this._latestResult.smileScore = 0;
+        this._clearFaceState();
         return;
       }
 
-      // Compute EAR in isotropic 256x256 ROI space before full-frame remapping
+      // Stage A (ROI-space): Strict anatomical vertical ordering, eye ratio & aspect ratio
+      const geom = this._validateFaceGeometryInRoi(flm);
+      if (!geom.valid) {
+        this._clearFaceState();
+        return;
+      }
+
+      // Map 478 landmarks back to full-frame normalized [0..1]
+      let minX = 1;
+      let maxX = 0;
+      let minY = 1;
+      let maxY = 0;
+      for (const pt of flm) {
+        const fx = (sx + pt.x * sw) / srcW;
+        const fy = (sy + pt.y * sh) / srcH;
+        if (fx < minX) minX = fx;
+        if (fx > maxX) maxX = fx;
+        if (fy < minY) minY = fy;
+        if (fy > maxY) maxY = fy;
+      }
+
+      const faceBbox = {
+        x: clamp(minX, 0, 1),
+        y: clamp(minY, 0, 1),
+        w: clamp(maxX - minX, 0.01, 1),
+        h: clamp(maxY - minY, 0.01, 1)
+      };
+
+      // Stage B (No-pose large bbox guard): reject unverified texture noise when poseDetected === false & h > 0.50
+      if (!this._latestResult.poseDetected && faceBbox.h > 0.50 && !geom.passesStrictSymmetry) {
+        this._clearFaceState();
+        return;
+      }
+
+      this._strictFaceVerified = geom.passesStrictSymmetry;
+
+      const faceCenter = {
+        x: clamp(faceBbox.x + faceBbox.w * 0.5, 0, 1),
+        y: clamp(faceBbox.y + faceBbox.h * 0.5, 0, 1)
+      };
+
+      // Compute EAR in isotropic 256x256 ROI space after passing anatomical validation
       const leftEar = computeEar(flm, LEFT_EYE_IDX);
       const rightEar = computeEar(flm, RIGHT_EYE_IDX);
       let ear = null;
@@ -769,31 +839,6 @@ export class OnDeviceCvEngine {
         (ear !== null && ear < 0.65 * earBaseline) || blinkL > 0.42 || blinkR > 0.42;
       const smileScore = clamp((smileL + smileR) * 0.5, 0, 1);
 
-      // Map 478 landmarks back to full-frame normalized [0..1]
-      let minX = 1;
-      let maxX = 0;
-      let minY = 1;
-      let maxY = 0;
-      for (const pt of flm) {
-        const fx = (sx + pt.x * sw) / srcW;
-        const fy = (sy + pt.y * sh) / srcH;
-        if (fx < minX) minX = fx;
-        if (fx > maxX) maxX = fx;
-        if (fy < minY) minY = fy;
-        if (fy > maxY) maxY = fy;
-      }
-
-      const faceBbox = {
-        x: clamp(minX, 0, 1),
-        y: clamp(minY, 0, 1),
-        w: clamp(maxX - minX, 0.01, 1),
-        h: clamp(maxY - minY, 0.01, 1)
-      };
-      const faceCenter = {
-        x: clamp(faceBbox.x + faceBbox.w * 0.5, 0, 1),
-        y: clamp(faceBbox.y + faceBbox.h * 0.5, 0, 1)
-      };
-
       // Forehead landmark #10 & chin #152 in full-frame coordinates
       const foreheadY = (sy + flm[10].y * sh) / srcH;
       const chinY = (sy + flm[152].y * sh) / srcH;
@@ -827,7 +872,148 @@ export class OnDeviceCvEngine {
       this._analyzeLighting(flm, faceBbox, focalMode);
     } catch {
       // Non-fatal frame error
+    } finally {
+      try {
+        faceResult?.close?.();
+      } catch {
+        // ignore
+      }
     }
+  }
+
+  _clearFaceState() {
+    this._latestResult.faceDetected = false;
+    this._latestResult.faceCenter = null;
+    this._latestResult.faceBbox = null;
+    this._latestResult.ear = null;
+    this._latestResult.isBlinking = false;
+    this._latestResult.smileScore = 0;
+    this._strictFaceVerified = false;
+    if (!this._latestResult.poseDetected) {
+      this._latestResult.headTopY = null;
+    }
+  }
+
+  _validateFaceGeometryInRoi(flm) {
+    const fail = { valid: false, passesStrictSymmetry: false };
+    const forehead = flm[10];
+    const nose = flm[1];
+    const upperLip = flm[13];
+    const chin = flm[152];
+    const eyeRightOuter = flm[33];
+    const eyeLeftOuter = flm[263];
+
+    const keyPts = [forehead, nose, upperLip, chin, eyeRightOuter, eyeLeftOuter];
+    if (keyPts.some((p) => !p || !Number.isFinite(p.x) || !Number.isFinite(p.y))) {
+      return fail;
+    }
+
+    let cropMinX = Infinity;
+    let cropMaxX = -Infinity;
+    let cropMinY = Infinity;
+    let cropMaxY = -Infinity;
+    for (const pt of flm) {
+      if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+      if (pt.x < cropMinX) cropMinX = pt.x;
+      if (pt.x > cropMaxX) cropMaxX = pt.x;
+      if (pt.y < cropMinY) cropMinY = pt.y;
+      if (pt.y > cropMaxY) cropMaxY = pt.y;
+    }
+
+    const cropFaceW = cropMaxX - cropMinX;
+    const cropFaceH = cropMaxY - cropMinY;
+    if (!Number.isFinite(cropFaceW) || !Number.isFinite(cropFaceH) || cropFaceW <= 0.02 || cropFaceH <= 0.02) {
+      return fail;
+    }
+
+    // 1. Strict anatomical vertical order: forehead < eyeMidY < nose < upperLip < chin
+    const eyeMidY = (eyeRightOuter.y + eyeLeftOuter.y) * 0.5;
+    const minGap = Math.max(0.004, cropFaceH * 0.02);
+    const verticalOrderOk =
+      forehead.y + minGap < eyeMidY &&
+      eyeMidY + minGap < nose.y &&
+      nose.y + minGap < upperLip.y &&
+      upperLip.y + minGap < chin.y;
+
+    if (!verticalOrderOk) {
+      return fail;
+    }
+
+    // 2. Inter-ocular proportion & face bbox aspect ratio
+    const interOcularW = dist2D(eyeRightOuter, eyeLeftOuter);
+    if (!Number.isFinite(interOcularW) || interOcularW <= 1e-4) {
+      return fail;
+    }
+    const eyeWidthRatio = interOcularW / cropFaceW;
+    const cropAspect = cropFaceW / cropFaceH;
+    if (eyeWidthRatio < 0.16 || eyeWidthRatio > 0.72 || cropAspect < 0.45 || cropAspect > 1.75) {
+      return fail;
+    }
+
+    // 3. Lateral nose-to-eyes symmetry + ear/cheekbone contour alignment
+    const dx = eyeLeftOuter.x - eyeRightOuter.x;
+    const dy = eyeLeftOuter.y - eyeRightOuter.y;
+    const t = ((nose.x - eyeRightOuter.x) * dx + (nose.y - eyeRightOuter.y) * dy) / interOcularW;
+    const rightEyeToNose = Math.abs(t);
+    const leftEyeToNose = Math.abs(interOcularW - t);
+    const noseAsym = Math.abs(leftEyeToNose - rightEyeToNose) / interOcularW;
+    const noseSymOk = noseAsym < 0.45 && Math.abs(dx) > interOcularW * 0.5;
+
+    let contourOk = true;
+    const earA = flm[234];
+    const earB = flm[454];
+    if (earA && earB && Number.isFinite(earA.x) && Number.isFinite(earA.y) && Number.isFinite(earB.x) && Number.isFinite(earB.y)) {
+      const earDx = earB.x - earA.x;
+      const earDy = earB.y - earA.y;
+      const earSpan = Math.hypot(earDx, earDy);
+      if (
+        earSpan < interOcularW * 1.05 ||
+        earDx * dx + earDy * dy <= 0 ||
+        Math.abs(earDy) / earSpan >= 0.48
+      ) {
+        contourOk = false;
+      } else {
+        const eyeEarDot = (dx * earDx + dy * earDy) / (interOcularW * earSpan);
+        const earT = ((nose.x - earA.x) * earDx + (nose.y - earA.y) * earDy) / earSpan;
+        const earBalance = Math.abs(Math.abs(earSpan - earT) - Math.abs(earT)) / earSpan;
+        if (eyeEarDot < 0.9 || earBalance >= 0.65) {
+          contourOk = false;
+        }
+      }
+    }
+
+    const cheekA = flm[50];
+    const cheekB = flm[280];
+    if (
+      contourOk &&
+      cheekA &&
+      cheekB &&
+      Number.isFinite(cheekA.x) &&
+      Number.isFinite(cheekA.y) &&
+      Number.isFinite(cheekB.x) &&
+      Number.isFinite(cheekB.y)
+    ) {
+      const cheekDx = cheekB.x - cheekA.x;
+      const cheekDy = cheekB.y - cheekA.y;
+      const cheekSpan = Math.hypot(cheekDx, cheekDy);
+      if (
+        cheekSpan < interOcularW * 0.65 ||
+        cheekDx * dx + cheekDy * dy <= 0 ||
+        Math.abs(cheekDy) / cheekSpan >= 0.45
+      ) {
+        contourOk = false;
+      } else {
+        const eyeCheekDot = (dx * cheekDx + dy * cheekDy) / (interOcularW * cheekSpan);
+        if (eyeCheekDot < 0.88) {
+          contourOk = false;
+        }
+      }
+    }
+
+    return {
+      valid: true,
+      passesStrictSymmetry: Boolean(noseSymOk && contourOk)
+    };
   }
 
   _analyzeLighting(flm, faceBbox) {

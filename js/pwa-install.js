@@ -110,9 +110,35 @@ export async function initPwaAndOffline({ onOfflineStatus } = {}) {
   };
 
   try {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadingForUpdate = false;
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!receivedProgress && navigator.serviceWorker.controller) {
+        postWarmMessage(navigator.serviceWorker.controller);
+      }
+
+      if (hadController && !reloadingForUpdate && typeof window !== 'undefined') {
+        let alreadyReloaded = false;
+        try {
+          alreadyReloaded = sessionStorage.getItem('ylt_sw_reloaded_v31') === '1';
+        } catch (_) {
+          alreadyReloaded = true;
+        }
+        if (!alreadyReloaded) {
+          reloadingForUpdate = true;
+          try {
+            sessionStorage.setItem('ylt_sw_reloaded_v31', '1');
+          } catch (_) {}
+          window.location.reload();
+        }
+      }
+    });
+
     const registration = await navigator.serviceWorker.register('./sw.js', {
       scope: './'
     });
+    registration.update().catch(() => {});
 
     const immediateWorker =
       navigator.serviceWorker.controller ||
@@ -129,12 +155,6 @@ export async function initPwaAndOffline({ onOfflineStatus } = {}) {
         }
       })
       .catch(() => {});
-
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!receivedProgress && navigator.serviceWorker.controller) {
-        postWarmMessage(navigator.serviceWorker.controller);
-      }
-    });
 
     return {
       swRegistered: true,

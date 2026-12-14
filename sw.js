@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'ying-leng-tai-shell-v3.0.0';
+const SHELL_CACHE = 'ying-leng-tai-shell-v3.1.0';
 const AI_CACHE = 'ying-leng-tai-ai-v3.0.0';
 
 const APP_SHELL_ASSETS = [
@@ -18,6 +18,7 @@ const APP_SHELL_ASSETS = [
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
   './icons/icon.svg',
   './icons/install-qr.svg',
   './icons/favicon-32.png',
@@ -134,10 +135,49 @@ async function warmAiAssets() {
   return warmingPromise;
 }
 
+async function fetchWithTimeout(request, timeoutMs = 2500) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timerId = null;
+
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => {
+      if (controller) {
+        try {
+          controller.abort();
+        } catch (_) {}
+      }
+      reject(new Error('Network fetch timeout'));
+    }, timeoutMs);
+  });
+
+  try {
+    const fetchPromise =
+      controller && request.mode !== 'navigate'
+        ? fetch(request, { signal: controller.signal })
+        : fetch(request);
+    fetchPromise.catch(() => {});
+    return await Promise.race([fetchPromise, timeoutPromise]);
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(SHELL_CACHE);
-    await cache.addAll(APP_SHELL_ASSETS.map(resolveAssetUrl));
+    await Promise.all(
+      APP_SHELL_ASSETS.map(async (p) => {
+        const assetUrl = resolveAssetUrl(p);
+        const req = new Request(assetUrl, { cache: 'reload' });
+        const response = await fetch(req);
+        if (!response || !response.ok) {
+          throw new Error(`Failed to precache ${assetUrl} (${response ? response.status : 'no response'})`);
+        }
+        await cache.put(assetUrl, response);
+      })
+    );
     await self.skipWaiting();
   })());
 });
@@ -177,23 +217,43 @@ self.addEventListener('fetch', (event) => {
   const scopeUrl = new URL(self.registration.scope);
   if (!reqUrl.pathname.startsWith(scopeUrl.pathname)) return;
 
+  const cleanUrl = `${reqUrl.origin}${reqUrl.pathname}`;
+  const isAiAsset = getAiAssetUrlSet().has(cleanUrl);
+
   event.respondWith((async () => {
-    const cachedResponse = await caches.match(request, { ignoreSearch: true });
-    if (cachedResponse) {
-      return cachedResponse;
+    if (isAiAsset) {
+      const aiCache = await caches.open(AI_CACHE);
+      const cachedAi =
+        (await aiCache.match(request, { ignoreSearch: true })) ||
+        (await caches.match(request, { ignoreSearch: true }));
+      if (cachedAi) {
+        return cachedAi;
+      }
+
+      const networkResponse = await fetch(request);
+      if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
+        await aiCache.put(cleanUrl, networkResponse.clone());
+      }
+      return networkResponse;
     }
 
     try {
-      const networkResponse = await fetch(request);
+      const networkResponse = await fetchWithTimeout(request, 2500);
       if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
-        const cleanUrl = `${reqUrl.origin}${reqUrl.pathname}`;
-        const aiUrls = getAiAssetUrlSet();
-        const targetCacheName = aiUrls.has(cleanUrl) ? AI_CACHE : SHELL_CACHE;
-        const cache = await caches.open(targetCacheName);
-        await cache.put(request, networkResponse.clone());
+        const shellCache = await caches.open(SHELL_CACHE);
+        await shellCache.put(request, networkResponse.clone());
+        return networkResponse;
+      }
+      const cachedFallback = await caches.match(request, { ignoreSearch: true });
+      if (cachedFallback) {
+        return cachedFallback;
       }
       return networkResponse;
     } catch (err) {
+      const cachedResponse = await caches.match(request, { ignoreSearch: true });
+      if (cachedResponse) {
+        return cachedResponse;
+      }
       if (request.mode === 'navigate') {
         const fallback =
           (await caches.match(resolveAssetUrl('./index.html'), { ignoreSearch: true })) ||
