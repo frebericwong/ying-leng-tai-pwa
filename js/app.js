@@ -68,6 +68,7 @@ const dom = {
   btnOpenVault: document.getElementById('btn-open-vault'),
   vaultMiniThumb: document.getElementById('vault-mini-thumb'),
   vaultCount: document.getElementById('vault-count'),
+  vaultUnexportedPill: document.getElementById('vault-unexported-pill'),
   btnShutter: document.getElementById('btn-shutter'),
   btnSwitchSource: document.getElementById('btn-switch-source'),
   sourceSwitchIcon: document.getElementById('source-switch-icon'),
@@ -94,7 +95,16 @@ const dom = {
   // Vault modal
   vaultModal: document.getElementById('vault-modal'),
   vaultCountLabel: document.getElementById('vault-count-label'),
+  vaultBatchPanel: document.getElementById('vault-batch-panel'),
+  vaultUnexportedSummary: document.getElementById('vault-unexported-summary'),
+  btnBatchExportBest: document.getElementById('btn-batch-export-best'),
+  btnBatchExportAll: document.getElementById('btn-batch-export-all'),
+  androidAutodlRow: document.getElementById('android-autodl-row'),
+  btnToggleAndroidAutodl: document.getElementById('btn-toggle-android-autodl'),
+  btnAndroidUseShare: document.getElementById('btn-android-use-share'),
+  vaultSafetyNote: document.getElementById('vault-safety-note'),
   vaultList: document.getElementById('vault-list'),
+  btnVaultClearExported: document.getElementById('btn-vault-clear-exported'),
   btnVaultClear: document.getElementById('btn-vault-clear'),
   btnCloseVault: document.getElementById('btn-close-vault'),
 
@@ -113,6 +123,8 @@ const dom = {
   appUrlDisplay: document.getElementById('app-url-display'),
   btnCopyAppUrl: document.getElementById('btn-copy-app-url')
 };
+
+const ANDROID_AUTODL_KEY = 'ylt_android_autodl';
 
 const imu = new ImuSensorController();
 const cvEngine = new OnDeviceCvEngine();
@@ -161,6 +173,12 @@ const state = {
   latestBestFile: null,
   postBurstObjectUrls: [],
   vaultObjectUrls: [],
+  miniThumbObjectUrl: null,
+  preparedBatches: null,
+  androidAutoDownload: false,
+  androidUseShareSheet: false,
+  isExporting: false,
+  vaultBounceTimer: null,
   lightboxShot: null,
   lightboxObjectUrl: null,
   toastTimer: null
@@ -910,8 +928,34 @@ async function captureBurstSequence(totalShots = 3) {
     const bestRec = savedRecords.find((r) => r.isBest) || savedRecords[0];
     state.latestBestFile = bestRec ? bestRec.file : null;
 
-    await refreshVaultBadge();
-    openPostBurstSheet(savedRecords);
+    const env = getInstallEnvironment();
+    if (state.androidAutoDownload && !env.isIOS) {
+      const dlRes = await photoVault.shareFilesInGesture(
+        savedRecords.map((r) => r.file),
+        'YLT',
+        { preferDirectDownload: true }
+      );
+      if (dlRes && (dlRes.status === 'downloaded' || dlRes.status === 'shared')) {
+        await photoVault.markAsExported(savedRecords.map((r) => r.id));
+        await refreshVaultBadge();
+        animateShotToVault(bestRec);
+        showToast(`✓ 已自動下載 ${shots.length} 張至手機 Downloads`, 2000);
+      } else {
+        await refreshVaultBadge();
+        animateShotToVault(bestRec);
+        showToast(
+          `✓ 已暫存 ${shots.length} 張 · ★最佳 #${bestIdx + 1}（收工入相簿一鍵匯出）`,
+          2000
+        );
+      }
+    } else {
+      await refreshVaultBadge();
+      animateShotToVault(bestRec);
+      showToast(
+        `✓ 已暫存 ${shots.length} 張 · ★最佳 #${bestIdx + 1}（收工入相簿一鍵匯出）`,
+        2000
+      );
+    }
   } catch (err) {
     console.error('[app] Burst capture failed:', err);
     showToast(`影相失敗：${err?.message || '請再試一次'}`);
@@ -920,7 +964,99 @@ async function captureBurstSequence(totalShots = 3) {
     dom.burstStatusPill.hidden = true;
     dom.btnShutter.classList.remove('is-capturing');
     state.isCapturingBurst = false;
-    state.autoBurstCooldownUntil = performance.now() + 4000;
+    state.autoBurstCooldownUntil = performance.now() + 2600;
+  }
+}
+
+function animateShotToVault(bestRecord) {
+  if (!bestRecord || !bestRecord.blob || typeof document === 'undefined') return;
+  const thumbRect = dom.vaultMiniThumb?.getBoundingClientRect();
+  const vpRect = dom.viewfinderViewport?.getBoundingClientRect();
+
+  const startX =
+    vpRect && vpRect.width > 0 ? vpRect.left + vpRect.width * 0.5 : window.innerWidth * 0.5;
+  const startY =
+    vpRect && vpRect.height > 0 ? vpRect.bottom - 54 : window.innerHeight * 0.65;
+  const endX =
+    thumbRect && thumbRect.width > 0 ? thumbRect.left + thumbRect.width * 0.5 : 36;
+  const endY =
+    thumbRect && thumbRect.height > 0
+      ? thumbRect.top + thumbRect.height * 0.5
+      : window.innerHeight - 40;
+
+  const flyUrl = URL.createObjectURL(bestRecord.blob);
+  const flyImg = document.createElement('img');
+  flyImg.className = 'shot-fly-thumb';
+  flyImg.src = flyUrl;
+  flyImg.alt = '';
+  flyImg.setAttribute('aria-hidden', 'true');
+  flyImg.style.left = `${Math.round(startX - 28)}px`;
+  flyImg.style.top = `${Math.round(startY - 37)}px`;
+  document.body.appendChild(flyImg);
+
+  const dx = endX - startX;
+  const dy = endY - startY;
+
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      flyImg.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(0.42)`;
+      flyImg.style.opacity = '0.2';
+    });
+  });
+
+  let cleaned = false;
+  const finish = () => {
+    if (cleaned) return;
+    cleaned = true;
+    flyImg.remove();
+    URL.revokeObjectURL(flyUrl);
+    if (dom.btnOpenVault) {
+      clearTimeout(state.vaultBounceTimer);
+      dom.btnOpenVault.classList.remove('is-bouncing');
+      void dom.btnOpenVault.offsetWidth;
+      dom.btnOpenVault.classList.add('is-bouncing');
+      state.vaultBounceTimer = setTimeout(() => {
+        dom.btnOpenVault?.classList.remove('is-bouncing');
+      }, 300);
+    }
+  };
+
+  flyImg.addEventListener('transitionend', finish, { once: true });
+  setTimeout(finish, 360);
+}
+
+function loadAndroidPrefs() {
+  try {
+    const saved = localStorage.getItem(ANDROID_AUTODL_KEY);
+    state.androidAutoDownload = saved === '1' || saved === 'true';
+  } catch (_) {
+    state.androidAutoDownload = false;
+  }
+}
+
+function shouldPreferDirectDownload() {
+  const env = getInstallEnvironment();
+  return Boolean(env.isAndroid && !state.androidUseShareSheet);
+}
+
+function updateAndroidAutodlUi() {
+  const env = getInstallEnvironment();
+  if (dom.androidAutodlRow) {
+    dom.androidAutodlRow.hidden = Boolean(env.isIOS);
+  }
+  if (dom.btnToggleAndroidAutodl) {
+    dom.btnToggleAndroidAutodl.textContent = state.androidAutoDownload
+      ? '⚡ 影完即刻自動下載落機：開'
+      : '⚡ 影完即刻自動下載落機：關';
+    dom.btnToggleAndroidAutodl.classList.toggle('is-active', state.androidAutoDownload);
+    dom.btnToggleAndroidAutodl.setAttribute('aria-pressed', String(state.androidAutoDownload));
+  }
+  if (dom.btnAndroidUseShare) {
+    dom.btnAndroidUseShare.textContent = state.androidUseShareSheet
+      ? '改用系統分享選單：開'
+      : '改用系統分享選單：關';
+    dom.btnAndroidUseShare.classList.toggle('is-active', state.androidUseShareSheet);
+    dom.btnAndroidUseShare.setAttribute('aria-pressed', String(state.androidUseShareSheet));
   }
 }
 
@@ -929,53 +1065,10 @@ function revokePostBurstUrls() {
   state.postBurstObjectUrls = [];
 }
 
-function openPostBurstSheet(records) {
-  revokePostBurstUrls();
-  dom.postBurstGrid.innerHTML = '';
-
-  const count = records.length;
-  dom.postBurstTitle.textContent =
-    count > 1 ? `${count} 連拍原圖已完成` : '原圖已完成';
-  dom.btnShareAllBurst.textContent = `📥 一鍵存入 iPhone 相簿（${count} 張）`;
-  dom.btnShareBestBurst.hidden = count <= 1;
-
-  records.forEach((rec, idx) => {
-    const url = URL.createObjectURL(rec.blob);
-    state.postBurstObjectUrls.push(url);
-
-    const card = document.createElement('div');
-    card.className = `burst-card${rec.isBest ? ' is-best' : ''}`;
-
-    if (rec.isBest) {
-      const badge = document.createElement('span');
-      badge.className = 'burst-best-badge';
-      badge.textContent = '★ 最佳開眼推薦';
-      card.appendChild(badge);
-    }
-
-    const img = document.createElement('img');
-    img.src = url;
-    img.alt = `連拍第 ${idx + 1} 張原圖`;
-    card.appendChild(img);
-
-    const meta = document.createElement('div');
-    meta.className = 'burst-card-meta';
-    const earText = Number.isFinite(rec.ear) ? `開眼 ${rec.ear.toFixed(2)}` : '原圖';
-    meta.innerHTML = `
-      <span>#${idx + 1} · 評分 ${rec.qualityScore}</span>
-      <span>${earText} · ${rec.width}×${rec.height}</span>
-    `;
-    card.appendChild(meta);
-    dom.postBurstGrid.appendChild(card);
-  });
-
-  dom.postBurstSheet.hidden = false;
-}
-
 function closePostBurstSheet() {
   dom.postBurstSheet.hidden = true;
   revokePostBurstUrls();
-  state.autoBurstCooldownUntil = performance.now() + 3500;
+  state.autoBurstCooldownUntil = performance.now() + 2600;
   evaluator.resetSession();
 }
 
@@ -984,29 +1077,77 @@ function handleShareResult(res) {
   if (res.status === 'shared') {
     showToast(`✓ 已送出 ${res.count} 張原圖至系統相簿選單`);
   } else if (res.status === 'downloaded') {
-    showToast(`✓ 已下載 ${res.count} 張原圖（桌面瀏覽器自動下載）`);
+    showToast(`✓ 已下載 ${res.count} 張原圖（可於手機相簿／Downloads 查看）`);
   } else if (res.status === 'cancelled') {
-    showToast('已取消匯出，相片仍安全保留在本機相簿');
+    showToast('已取消匯出，相片仍安全保留於本機相簿');
+  }
+}
+
+async function handleExportPromise(resPromise, exportedIds) {
+  try {
+    const res = await resPromise;
+    if (!res) return;
+    if (res.status === 'shared' || res.status === 'downloaded') {
+      if (Array.isArray(exportedIds) && exportedIds.length > 0) {
+        await photoVault.markAsExported(exportedIds);
+      }
+      if (
+        state.lightboxShot &&
+        Array.isArray(exportedIds) &&
+        exportedIds.includes(state.lightboxShot.id)
+      ) {
+        state.lightboxShot.exportedToAlbum = true;
+      }
+      handleShareResult(res);
+      await refreshVaultBadge();
+      if (!dom.vaultModal.hidden) {
+        await renderVaultList();
+      }
+    } else {
+      handleShareResult(res);
+    }
+  } catch (err) {
+    console.warn('[app] export failed:', err);
+    showToast('匯出過程出現異常，相片仍安全保留於本機相簿');
+  } finally {
+    state.isExporting = false;
+  }
+}
+
+function updateVaultBadgeDisplay({ totalCount = 0, unexportedCount = 0 } = {}) {
+  if (dom.vaultCount) {
+    dom.vaultCount.textContent = String(totalCount);
+  }
+  if (dom.vaultUnexportedPill) {
+    dom.vaultUnexportedPill.textContent = `未存 ${unexportedCount}`;
+    dom.vaultUnexportedPill.hidden = unexportedCount <= 0;
   }
 }
 
 async function refreshVaultBadge() {
   try {
-    const count = await photoVault.getCount();
-    dom.vaultCount.textContent = String(count);
-    const list = await photoVault.listAll();
-    if (list.length > 0 && list[0].blob) {
-      const previewUrl = URL.createObjectURL(list[0].blob);
-      const oldImg = dom.vaultMiniThumb.querySelector('img');
+    const summary = await photoVault.getVaultSummary();
+    updateVaultBadgeDisplay(summary);
+
+    if (state.miniThumbObjectUrl) {
+      URL.revokeObjectURL(state.miniThumbObjectUrl);
+      state.miniThumbObjectUrl = null;
+    } else {
+      const oldImg = dom.vaultMiniThumb?.querySelector('img');
       if (oldImg && oldImg.src.startsWith('blob:')) {
         URL.revokeObjectURL(oldImg.src);
       }
+    }
+
+    if (summary.latestBlob) {
+      const previewUrl = URL.createObjectURL(summary.latestBlob);
+      state.miniThumbObjectUrl = previewUrl;
       dom.vaultMiniThumb.innerHTML = '';
       const img = document.createElement('img');
       img.src = previewUrl;
       img.alt = '最新相片';
       dom.vaultMiniThumb.appendChild(img);
-    } else {
+    } else if (dom.vaultMiniThumb) {
       dom.vaultMiniThumb.textContent = '🖼️';
     }
   } catch (err) {
@@ -1021,18 +1162,98 @@ function revokeVaultUrls() {
 
 async function openVaultModal() {
   dom.vaultModal.hidden = false;
+  updateAndroidAutodlUi();
   await renderVaultList();
 }
 
 function closeVaultModal() {
   dom.vaultModal.hidden = true;
   revokeVaultUrls();
+  state.preparedBatches = null;
+  photoVault.releaseFileCache?.();
+}
+
+function updateVaultBatchPanel(batches) {
+  const totalCount = batches?.totalCount ?? 0;
+  const unexportedCount = batches?.unexportedCount ?? 0;
+  const unexportedBestCount = batches?.unexportedBestCount ?? 0;
+  const exportedCount = batches?.exportedCount ?? 0;
+  const bestBatch = batches?.bestBatch || {
+    files: [],
+    ids: [],
+    batchCount: 0,
+    totalPending: 0
+  };
+  const allBatch = batches?.allUnexportedBatch || {
+    files: [],
+    ids: [],
+    batchCount: 0,
+    totalPending: 0
+  };
+
+  updateVaultBadgeDisplay({ totalCount, unexportedCount });
+
+  if (dom.vaultCountLabel) {
+    dom.vaultCountLabel.textContent = `共 ${totalCount} 張原圖（100% 僅存於此裝置）`;
+  }
+
+  if (dom.vaultUnexportedSummary) {
+    if (totalCount === 0) {
+      dom.vaultUnexportedSummary.textContent = '尚未拍攝相片（連拍原圖會自動暫存於此）';
+      dom.vaultUnexportedSummary.dataset.state = 'empty';
+    } else if (unexportedCount > 0) {
+      dom.vaultUnexportedSummary.textContent = `尚有 ${unexportedCount} 張原圖未存入系統相簿（含 ${unexportedBestCount} 張 ★ 最佳開眼推薦）`;
+      dom.vaultUnexportedSummary.dataset.state = 'pending';
+    } else {
+      dom.vaultUnexportedSummary.textContent = '✓ 全部原圖已存入系統相簿';
+      dom.vaultUnexportedSummary.dataset.state = 'done';
+    }
+  }
+
+  if (dom.btnBatchExportBest) {
+    if (bestBatch.totalPending === 0) {
+      dom.btnBatchExportBest.hidden = true;
+      dom.btnBatchExportBest.disabled = true;
+    } else {
+      dom.btnBatchExportBest.hidden = false;
+      dom.btnBatchExportBest.disabled = false;
+      dom.btnBatchExportBest.textContent =
+        bestBatch.totalPending > bestBatch.batchCount
+          ? `★ 存入最佳相・第 1 批（${bestBatch.batchCount}/${bestBatch.totalPending} 張）`
+          : `★ 一鍵存入全部最佳相（${bestBatch.batchCount} 張）`;
+    }
+  }
+
+  if (dom.btnBatchExportAll) {
+    if (allBatch.totalPending === 0) {
+      dom.btnBatchExportAll.hidden = true;
+      dom.btnBatchExportAll.disabled = true;
+    } else {
+      dom.btnBatchExportAll.hidden = false;
+      dom.btnBatchExportAll.disabled = false;
+      dom.btnBatchExportAll.textContent =
+        allBatch.totalPending > allBatch.batchCount
+          ? `📥 批次存入全部未存原圖・第 1 批（${allBatch.batchCount}/${allBatch.totalPending} 張）`
+          : `📥 批次存入全部未存原圖（${allBatch.batchCount} 張）`;
+    }
+  }
+
+  if (dom.btnVaultClearExported) {
+    dom.btnVaultClearExported.disabled = exportedCount === 0;
+  }
+  if (dom.btnVaultClear) {
+    dom.btnVaultClear.disabled = totalCount === 0;
+  }
 }
 
 async function renderVaultList() {
   revokeVaultUrls();
+  const batches = await photoVault.prepareExportBatches();
+  state.preparedBatches = batches;
+  updateVaultBatchPanel(batches);
+  updateAndroidAutodlUi();
+
   const records = await photoVault.listAll();
-  dom.vaultCountLabel.textContent = `共 ${records.length} 張原圖（100% 僅存於此裝置）`;
   dom.vaultList.innerHTML = '';
 
   if (records.length === 0) {
@@ -1076,15 +1297,22 @@ async function renderVaultList() {
     info.textContent = `${timeStr} · ${getSceneDisplayName(first.sceneMode)} ${first.focalMode || '1x'}`;
     head.appendChild(info);
 
-    // Pre-extract File[] in memory BEFORE tap handler so iOS share is 100% synchronous
+    // Pre-extract File[] and IDs in memory BEFORE tap handler so iOS share is 100% synchronous
     const groupFiles = group.items.map((item) => item.file);
+    const groupIds = group.items.map((item) => item.id);
     const exportBtn = document.createElement('button');
     exportBtn.type = 'button';
     exportBtn.className = 'vault-group-export';
     exportBtn.textContent = `📥 匯出此組 (${groupFiles.length})`;
     exportBtn.addEventListener('click', () => {
-      const resPromise = photoVault.shareFilesInGesture(groupFiles, 'ying-leng-tai-group');
-      resPromise.then((res) => handleShareResult(res));
+      if (state.isExporting) return;
+      state.isExporting = true;
+      const resPromise = photoVault.shareFilesInGesture(
+        groupFiles,
+        'ying-leng-tai-group',
+        { preferDirectDownload: shouldPreferDirectDownload() }
+      );
+      handleExportPromise(resPromise, groupIds);
     });
     head.appendChild(exportBtn);
     card.appendChild(head);
@@ -1097,7 +1325,7 @@ async function renderVaultList() {
       state.vaultObjectUrls.push(thumbUrl);
 
       const item = document.createElement('div');
-      item.className = `vault-item${shot.isBest ? ' is-best' : ''}`;
+      item.className = `vault-item${shot.isBest ? ' is-best' : ''}${shot.exportedToAlbum === true ? ' is-exported' : ''}`;
 
       const img = document.createElement('img');
       img.src = thumbUrl;
@@ -1110,6 +1338,13 @@ async function renderVaultList() {
         star.className = 'vault-item-star';
         star.textContent = '★ 最佳';
         item.appendChild(star);
+      }
+
+      if (shot.exportedToAlbum === true) {
+        const exportedBadge = document.createElement('span');
+        exportedBadge.className = 'vault-item-exported';
+        exportedBadge.textContent = '✓ 已存';
+        item.appendChild(exportedBadge);
       }
 
       const delBtn = document.createElement('button');
@@ -1371,28 +1606,106 @@ function wireEvents() {
   // Post-burst sheet actions (SYNCHRONOUS gesture invocation, ZERO awaits!)
   dom.btnClosePostBurst.addEventListener('click', closePostBurstSheet);
   dom.btnShareAllBurst.addEventListener('click', () => {
+    if (state.isExporting) return;
+    state.isExporting = true;
+    const exportedIds = state.latestBurstRecords.map((r) => r.id);
     const resPromise = photoVault.shareFilesInGesture(
       state.latestBurstFiles,
-      'ying-leng-tai-burst'
+      'ying-leng-tai-burst',
+      { preferDirectDownload: shouldPreferDirectDownload() }
     );
-    resPromise.then(handleShareResult);
+    handleExportPromise(resPromise, exportedIds);
   });
   dom.btnShareBestBurst.addEventListener('click', () => {
-    if (!state.latestBestFile) return;
+    if (state.isExporting || !state.latestBestFile) return;
+    state.isExporting = true;
+    const bestRec =
+      state.latestBurstRecords.find((r) => r.isBest) || state.latestBurstRecords[0];
     const resPromise = photoVault.shareFilesInGesture(
       [state.latestBestFile],
-      'ying-leng-tai-best'
+      'ying-leng-tai-best',
+      { preferDirectDownload: shouldPreferDirectDownload() }
     );
-    resPromise.then(handleShareResult);
+    handleExportPromise(resPromise, bestRec?.id != null ? [bestRec.id] : []);
   });
 
-  // Vault Modal
+  // Vault Modal & Batch Export Center (SYNCHRONOUS gesture invocation, ZERO awaits!)
   dom.btnOpenVault.addEventListener('click', openVaultModal);
   dom.btnCloseVault.addEventListener('click', closeVaultModal);
+
+  dom.btnBatchExportBest?.addEventListener('click', () => {
+    if (state.isExporting) return;
+    const batch = state.preparedBatches?.bestBatch;
+    if (!batch || !Array.isArray(batch.files) || batch.files.length === 0) return;
+    state.isExporting = true;
+    const exportedIds = [...batch.ids];
+    const resPromise = photoVault.shareFilesInGesture(
+      batch.files,
+      'YLT_BEST',
+      { preferDirectDownload: shouldPreferDirectDownload() }
+    );
+    handleExportPromise(resPromise, exportedIds);
+  });
+
+  dom.btnBatchExportAll?.addEventListener('click', () => {
+    if (state.isExporting) return;
+    const batch = state.preparedBatches?.allUnexportedBatch;
+    if (!batch || !Array.isArray(batch.files) || batch.files.length === 0) return;
+    state.isExporting = true;
+    const exportedIds = [...batch.ids];
+    const resPromise = photoVault.shareFilesInGesture(
+      batch.files,
+      'YLT_BATCH',
+      { preferDirectDownload: shouldPreferDirectDownload() }
+    );
+    handleExportPromise(resPromise, exportedIds);
+  });
+
+  dom.btnToggleAndroidAutodl?.addEventListener('click', () => {
+    state.androidAutoDownload = !state.androidAutoDownload;
+    try {
+      localStorage.setItem(ANDROID_AUTODL_KEY, state.androidAutoDownload ? '1' : '0');
+    } catch (_) {}
+    updateAndroidAutodlUi();
+    showToast(
+      state.androidAutoDownload
+        ? '已開啟：連拍完成會自動下載原圖至手機 Downloads'
+        : '已關閉：連拍原圖會先暫存本機相簿，收工再一鍵匯出'
+    );
+  });
+
+  dom.btnAndroidUseShare?.addEventListener('click', () => {
+    state.androidUseShareSheet = !state.androidUseShareSheet;
+    updateAndroidAutodlUi();
+    showToast(
+      state.androidUseShareSheet
+        ? '已改用系統分享選單進行批次／單組匯出'
+        : '已設為直接下載至手機 Downloads（免彈分享選單）'
+    );
+  });
+
+  dom.btnVaultClearExported?.addEventListener('click', async () => {
+    const res = await photoVault.clearExportedOnly();
+    await refreshVaultBadge();
+    await renderVaultList();
+    if (res.deletedCount > 0) {
+      showToast(`✓ 已清理 ${res.deletedCount} 張已存相片（保留 ${res.remainingCount} 張未存）`);
+    } else {
+      showToast('目前沒有已存入系統相簿的相片可清理');
+    }
+  });
+
   dom.btnVaultClear.addEventListener('click', async () => {
-    const count = await photoVault.getCount();
-    if (count === 0) return;
+    const summary = await photoVault.getVaultSummary();
+    if (summary.totalCount === 0) return;
+    if (summary.unexportedCount > 0) {
+      const confirmed = window.confirm(
+        `尚有 ${summary.unexportedCount} 張原圖未存入系統相簿！清空全部將會永久刪除所有相片，確定要繼續嗎？`
+      );
+      if (!confirmed) return;
+    }
     await photoVault.clearAll();
+    state.preparedBatches = null;
     await refreshVaultBadge();
     await renderVaultList();
     showToast('已清空本機相簿');
@@ -1401,12 +1714,15 @@ function wireEvents() {
   // Lightbox Modal (SYNCHRONOUS share in gesture!)
   dom.btnCloseLightbox.addEventListener('click', closeLightbox);
   dom.btnLightboxShare.addEventListener('click', () => {
-    if (!state.lightboxShot?.file) return;
+    if (state.isExporting || !state.lightboxShot?.file) return;
+    state.isExporting = true;
+    const exportedId = state.lightboxShot.id;
     const resPromise = photoVault.shareFilesInGesture(
       [state.lightboxShot.file],
-      'ying-leng-tai-photo'
+      'ying-leng-tai-photo',
+      { preferDirectDownload: shouldPreferDirectDownload() }
     );
-    resPromise.then(handleShareResult);
+    handleExportPromise(resPromise, exportedId != null ? [exportedId] : []);
   });
   dom.btnLightboxDelete.addEventListener('click', async () => {
     if (!state.lightboxShot) return;
@@ -1420,7 +1736,9 @@ function wireEvents() {
 }
 
 async function boot() {
+  loadAndroidPrefs();
   wireEvents();
+  updateAndroidAutodlUi();
   if (getInstallEnvironment().isStandalone && dom.btnInstallGuide) {
     dom.btnInstallGuide.hidden = true;
   }

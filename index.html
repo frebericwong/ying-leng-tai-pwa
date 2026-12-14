@@ -176,6 +176,7 @@
           <button type="button" id="btn-open-vault" class="vault-trigger-btn">
             <span class="vault-thumb-wrap" id="vault-mini-thumb">🖼️</span>
             <span class="vault-btn-label">本機相簿 (<span id="vault-count">0</span>)</span>
+            <span id="vault-unexported-pill" class="vault-unexported-pill" hidden>未存 0</span>
           </button>
 
           <button type="button" id="btn-shutter" class="shutter-btn" aria-label="影相／3 連拍快門">
@@ -198,7 +199,7 @@
         <div class="startup-brand-row">
           <img src="./icons/icon.svg" alt="影靚太圖示" class="startup-logo" width="52" height="52">
           <div>
-            <span class="version-tag">PWA v3・端側 AI 離線版</span>
+            <span class="version-tag">PWA v3.2・無間斷快拍版</span>
             <h1 id="startup-title">影靚太 v3・專業構圖教練</h1>
           </div>
         </div>
@@ -238,7 +239,7 @@
       </div>
     </section>
 
-    <!-- Post-Burst Bottom Sheet (Immediate 3-Shot Review + iOS Share Sheet) -->
+    <!-- Post-Burst Bottom Sheet (Retained hidden as fallback only; never auto-opened) -->
     <section id="post-burst-sheet" class="sheet-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="post-burst-title">
       <div class="bottom-sheet">
         <div class="sheet-handle" aria-hidden="true"></div>
@@ -275,9 +276,36 @@
             <p id="vault-count-label" class="modal-sub">共 0 張原圖（100% 僅存於此裝置）</p>
           </div>
           <div class="modal-header-actions">
-            <button type="button" id="btn-vault-clear" class="danger-outline-btn">清空</button>
+            <button type="button" id="btn-vault-clear-exported" class="vault-clear-exported-btn">🧹 清理已存</button>
+            <button type="button" id="btn-vault-clear" class="danger-outline-btn">清空全部</button>
             <button type="button" id="btn-close-vault" class="icon-close-btn" aria-label="關閉本機相簿">✕</button>
           </div>
+        </div>
+
+        <div id="vault-batch-panel" class="vault-batch-panel">
+          <p id="vault-unexported-summary" class="vault-unexported-summary" data-state="done">✓ 全部原圖已存入系統相簿</p>
+
+          <div class="vault-batch-actions">
+            <button type="button" id="btn-batch-export-best" class="amber-cta-btn vault-batch-btn" hidden>
+              ★ 一鍵存入全部最佳相（0 張）
+            </button>
+            <button type="button" id="btn-batch-export-all" class="primary-cta-btn vault-batch-btn" hidden>
+              📥 批次存入全部未存原圖（0 張）
+            </button>
+          </div>
+
+          <div id="android-autodl-row" class="android-autodl-row" hidden>
+            <button type="button" id="btn-toggle-android-autodl" class="android-toggle-btn" aria-pressed="false">
+              ⚡ 影完即刻自動下載落機：關
+            </button>
+            <button type="button" id="btn-android-use-share" class="android-toggle-btn" aria-pressed="false">
+              改用系統分享選單：關
+            </button>
+          </div>
+
+          <p id="vault-safety-note" class="vault-safety-note">
+            ⚠️ 相片暫存於瀏覽器本機：未存入系統相簿前，請勿清除 Safari 瀏覽紀錄／網站資料。
+          </p>
         </div>
 
         <div id="vault-list" class="vault-list"></div>
@@ -295,7 +323,7 @@
           <img id="lightbox-img" src="" alt="拍攝原圖預覽">
         </div>
         <div class="lightbox-actions">
-          <button type="button" id="btn-lightbox-share" class="primary-cta-btn">📥 存入 iPhone 相簿</button>
+          <button type="button" id="btn-lightbox-share" class="primary-cta-btn">📥 存入相簿</button>
           <button type="button" id="btn-lightbox-delete" class="danger-outline-btn">🗑️ 刪除呢張</button>
         </div>
       </div>

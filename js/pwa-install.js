@@ -10,6 +10,8 @@ export function getInstallEnvironment() {
     /iPad|iPhone|iPod/i.test(ua) ||
     (platform === 'MacIntel' && maxTouchPoints > 1);
 
+  const isAndroid = /Android/i.test(ua);
+
   const isSafari =
     /Safari/i.test(ua) &&
     !/CriOS|FxiOS|EdgiOS|OPiOS|Chrome|Chromium|Android/i.test(ua);
@@ -24,6 +26,7 @@ export function getInstallEnvironment() {
 
   return {
     isIOS,
+    isAndroid,
     isSafari,
     isStandalone,
     appUrl: APP_URL
@@ -121,14 +124,14 @@ export async function initPwaAndOffline({ onOfflineStatus } = {}) {
       if (hadController && !reloadingForUpdate && typeof window !== 'undefined') {
         let alreadyReloaded = false;
         try {
-          alreadyReloaded = sessionStorage.getItem('ylt_sw_reloaded_v31') === '1';
+          alreadyReloaded = sessionStorage.getItem('ylt_sw_reloaded_v32') === '1';
         } catch (_) {
           alreadyReloaded = true;
         }
         if (!alreadyReloaded) {
           reloadingForUpdate = true;
           try {
-            sessionStorage.setItem('ylt_sw_reloaded_v31', '1');
+            sessionStorage.setItem('ylt_sw_reloaded_v32', '1');
           } catch (_) {}
           window.location.reload();
         }

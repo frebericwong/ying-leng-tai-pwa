@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'ying-leng-tai-shell-v3.1.0';
+const SHELL_CACHE = 'ying-leng-tai-shell-v3.2.0';
 const AI_CACHE = 'ying-leng-tai-ai-v3.0.0';
 
 const APP_SHELL_ASSETS = [

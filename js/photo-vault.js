@@ -1,13 +1,16 @@
 /**
- * PhotoVault: IndexedDB photo persistence + synchronous iOS Share Sheet export.
+ * PhotoVault: IndexedDB photo persistence + synchronous iOS Share Sheet / direct download export.
  * Critical iOS Safari rule:
  *   File[] MUST be pre-built in memory before tap; shareFilesInGesture() MUST call
  *   navigator.share({ files }) synchronously with ZERO preceding awaits.
  */
 
 const DB_NAME = 'ying-leng-tai-vault-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'shots';
+
+export const MAX_SHARE_BATCH_FILES = 20;
+const MAX_SHARE_BATCH_BYTES = 65 * 1024 * 1024;
 
 function formatTimestampPart(ts) {
   const d = new Date(ts);
@@ -44,6 +47,7 @@ export class PhotoVault {
 
     this._initPromise = new Promise((resolve, reject) => {
       if (typeof indexedDB === 'undefined') {
+        this._initPromise = null;
         reject(new Error('IndexedDB unavailable in this environment'));
         return;
       }
@@ -52,27 +56,51 @@ export class PhotoVault {
 
       req.onupgradeneeded = (event) => {
         const db = event.target.result;
+        const tx = event.target.transaction;
+        let store;
+
         if (!db.objectStoreNames.contains(STORE_NAME)) {
-          const store = db.createObjectStore(STORE_NAME, {
+          store = db.createObjectStore(STORE_NAME, {
             keyPath: 'id',
             autoIncrement: true
           });
+        } else {
+          store = tx.objectStore(STORE_NAME);
+        }
+
+        if (!store.indexNames.contains('burstId')) {
           store.createIndex('burstId', 'burstId', { unique: false });
+        }
+        if (!store.indexNames.contains('timestampMs')) {
           store.createIndex('timestampMs', 'timestampMs', { unique: false });
+        }
+        if (!store.indexNames.contains('exportedToAlbum')) {
+          store.createIndex('exportedToAlbum', 'exportedToAlbum', { unique: false });
         }
       };
 
-      req.onsuccess = async (event) => {
+      req.onsuccess = (event) => {
         this.db = event.target.result;
         this.db.onversionchange = () => {
           this.db?.close();
           this.db = null;
+          this._initPromise = null;
         };
+        this.db.onclose = () => {
+          this.db = null;
+          this._initPromise = null;
+        };
+
         try {
-          await this._hydrateFileCache();
+          const persistPromise =
+            typeof navigator !== 'undefined' ? navigator.storage?.persist?.() : null;
+          if (persistPromise && typeof persistPromise.catch === 'function') {
+            persistPromise.catch(() => {});
+          }
         } catch (_) {
-          // Non-fatal; files will still be built on listAll/saveBurst
+          // Non-fatal: storage.persist may be unavailable or denied
         }
+
         resolve(this.db);
       };
 
@@ -85,7 +113,12 @@ export class PhotoVault {
     return this._initPromise;
   }
 
+  releaseFileCache() {
+    this._fileCache.clear();
+  }
+
   _ensureFileForRecord(record) {
+    if (!record || !record.blob) return null;
     if (record.id != null && this._fileCache.has(record.id)) {
       return this._fileCache.get(record.id);
     }
@@ -99,16 +132,6 @@ export class PhotoVault {
       this._fileCache.set(record.id, file);
     }
     return file;
-  }
-
-  async _hydrateFileCache() {
-    if (!this.db) return;
-    const records = await this._readAllRaw();
-    for (const rec of records) {
-      if (rec && rec.blob) {
-        this._ensureFileForRecord(rec);
-      }
-    }
   }
 
   _readAllRaw() {
@@ -125,9 +148,30 @@ export class PhotoVault {
     });
   }
 
+  _selectBatchSlice(metaList) {
+    const selected = [];
+    let totalBytes = 0;
+
+    for (const item of metaList) {
+      if (selected.length >= MAX_SHARE_BATCH_FILES) break;
+      const itemBytes = Number.isFinite(item.byteSize) ? item.byteSize : 0;
+      if (selected.length > 0 && totalBytes + itemBytes > MAX_SHARE_BATCH_BYTES) {
+        break;
+      }
+      selected.push(item);
+      totalBytes += itemBytes;
+      if (totalBytes > MAX_SHARE_BATCH_BYTES) {
+        // Allow a single >65MB file to form its own 1-file batch without stalling
+        break;
+      }
+    }
+
+    return selected;
+  }
+
   /**
-   * Persist an array of burst/single shots into IndexedDB and synchronously pre-build
-   * in-memory File objects for zero-await iOS Safari Share Sheet invocation.
+   * Persist an array of burst/single shots into IndexedDB and return records with File objects
+   * ready for immediate synchronous handoff without retaining old bursts in _fileCache.
    *
    * @param {Array<{blob: Blob, width: number, height: number, ear: number|null, qualityScore: number, sceneMode: string, focalMode: string, isBest: boolean, timestampMs: number}>} shotsArray
    */
@@ -140,7 +184,6 @@ export class PhotoVault {
     const baseTs = shotsArray[0]?.timestampMs || Date.now();
     const burstId = `burst_${baseTs}_${Math.random().toString(36).slice(2, 7)}`;
 
-    // Pre-build File objects immediately so they are ready even right after save completes
     const prepared = shotsArray.map((shot, idx) => {
       const ts = Number.isFinite(shot.timestampMs) ? shot.timestampMs : baseTs + idx;
       const filename = buildShotFilename({ ...shot, timestampMs: ts }, idx);
@@ -162,7 +205,9 @@ export class PhotoVault {
           focalMode: shot.focalMode || '1x',
           isBest: Boolean(shot.isBest),
           timestampMs: ts,
-          filename
+          filename,
+          exportedToAlbum: false,
+          exportedAt: null
         },
         file
       };
@@ -177,7 +222,6 @@ export class PhotoVault {
         const req = store.add(entry.record);
         req.onsuccess = (ev) => {
           const id = ev.target.result;
-          this._fileCache.set(id, entry.file);
           results[idx] = {
             ...entry.record,
             id,
@@ -192,6 +236,270 @@ export class PhotoVault {
     });
 
     return savedRecords;
+  }
+
+  /**
+   * Scan newest-to-oldest via cursor, keeping ONLY the single latest blob for the viewfinder badge
+   * thumbnail so historical shots never accumulate in RAM during shooting.
+   */
+  async getVaultSummary() {
+    await this.init();
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+
+      let totalCount = 0;
+      let unexportedCount = 0;
+      let unexportedBestCount = 0;
+      let exportedCount = 0;
+      let latestBlob = null;
+      let latestTimestampMs = null;
+
+      const req = store.openCursor(null, 'prev');
+      req.onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (!cursor) return;
+
+        const rec = cursor.value;
+        if (rec) {
+          totalCount += 1;
+          if (rec.exportedToAlbum === true) {
+            exportedCount += 1;
+          } else {
+            unexportedCount += 1;
+            if (rec.isBest === true) {
+              unexportedBestCount += 1;
+            }
+          }
+
+          const ts = Number.isFinite(rec.timestampMs) ? rec.timestampMs : null;
+          if (latestTimestampMs === null && ts !== null) {
+            latestTimestampMs = ts;
+          }
+          if (rec.blob) {
+            if (
+              !latestBlob ||
+              (ts !== null && (latestTimestampMs === null || ts > latestTimestampMs))
+            ) {
+              latestBlob = rec.blob;
+              if (ts !== null) {
+                latestTimestampMs = ts;
+              }
+            }
+          }
+        }
+
+        cursor.continue();
+      };
+
+      tx.oncomplete = () =>
+        resolve({
+          totalCount,
+          unexportedCount,
+          unexportedBestCount,
+          exportedCount,
+          latestBlob,
+          latestTimestampMs
+        });
+      req.onerror = () => reject(req.error || new Error('Failed to summarize PhotoVault'));
+      tx.onerror = () => reject(tx.error || new Error('Failed to summarize PhotoVault'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
+  }
+
+  /**
+   * Pre-build zero-await File[] batches for unexported best shots and all unexported shots,
+   * ordered chronologically and strictly capped per batch at MAX_SHARE_BATCH_FILES (20) and 65 MB.
+   */
+  async prepareExportBatches() {
+    await this.init();
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+
+      let totalCount = 0;
+      let unexportedCount = 0;
+      let unexportedBestCount = 0;
+      let exportedCount = 0;
+      const unexportedMeta = [];
+
+      let bestSlice = [];
+      let bestTotalPending = 0;
+      let allSlice = [];
+      let allTotalPending = 0;
+      const fetchedRecords = new Map();
+
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (cursor) {
+          const rec = cursor.value;
+          if (rec) {
+            totalCount += 1;
+            if (rec.exportedToAlbum === true) {
+              exportedCount += 1;
+            } else {
+              unexportedCount += 1;
+              const isBest = rec.isBest === true;
+              if (isBest) {
+                unexportedBestCount += 1;
+              }
+              if (rec.blob) {
+                unexportedMeta.push({
+                  id: rec.id,
+                  timestampMs: Number.isFinite(rec.timestampMs) ? rec.timestampMs : 0,
+                  shotIndex: Number.isFinite(rec.shotIndex) ? rec.shotIndex : 0,
+                  isBest,
+                  byteSize: Number.isFinite(rec.blob.size) ? rec.blob.size : 0
+                });
+              }
+            }
+          }
+          cursor.continue();
+          return;
+        }
+
+        unexportedMeta.sort((a, b) => {
+          const dt = a.timestampMs - b.timestampMs;
+          if (dt !== 0) return dt;
+          const ds = a.shotIndex - b.shotIndex;
+          if (ds !== 0) return ds;
+          return a.id - b.id;
+        });
+
+        const bestMetaList = unexportedMeta.filter((m) => m.isBest);
+        bestTotalPending = bestMetaList.length;
+        allTotalPending = unexportedMeta.length;
+
+        bestSlice = this._selectBatchSlice(bestMetaList);
+        allSlice = this._selectBatchSlice(unexportedMeta);
+
+        const neededIds = new Set([
+          ...bestSlice.map((m) => m.id),
+          ...allSlice.map((m) => m.id)
+        ]);
+
+        for (const id of neededIds) {
+          const getReq = store.get(id);
+          getReq.onsuccess = () => {
+            if (getReq.result) {
+              fetchedRecords.set(id, getReq.result);
+            }
+          };
+        }
+      };
+
+      tx.oncomplete = () => {
+        const buildBatch = (slice, totalPending) => {
+          const files = [];
+          const ids = [];
+          for (const meta of slice) {
+            const rec = fetchedRecords.get(meta.id);
+            if (!rec) continue;
+            const file = this._ensureFileForRecord(rec);
+            if (!file) continue;
+            files.push(file);
+            ids.push(meta.id);
+          }
+          return {
+            files,
+            ids,
+            batchCount: files.length,
+            totalPending
+          };
+        };
+
+        resolve({
+          totalCount,
+          unexportedCount,
+          unexportedBestCount,
+          exportedCount,
+          bestBatch: buildBatch(bestSlice, bestTotalPending),
+          allUnexportedBatch: buildBatch(allSlice, allTotalPending)
+        });
+      };
+
+      cursorReq.onerror = () => reject(cursorReq.error || new Error('Failed to prepare export batches'));
+      tx.onerror = () => reject(tx.error || new Error('Failed to prepare export batches'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
+  }
+
+  async markAsExported(idsArray) {
+    if (!Array.isArray(idsArray) || idsArray.length === 0) {
+      return { updatedCount: 0 };
+    }
+    const uniqueIds = Array.from(
+      new Set(idsArray.filter((id) => id !== null && id !== undefined))
+    );
+    if (uniqueIds.length === 0) {
+      return { updatedCount: 0 };
+    }
+
+    await this.init();
+    const exportedAt = Date.now();
+
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      let updatedCount = 0;
+
+      for (const id of uniqueIds) {
+        const getReq = store.get(id);
+        getReq.onsuccess = () => {
+          const rec = getReq.result;
+          if (!rec) return;
+          rec.exportedToAlbum = true;
+          rec.exportedAt = exportedAt;
+          const putReq = store.put(rec);
+          putReq.onsuccess = () => {
+            updatedCount += 1;
+          };
+        };
+      }
+
+      tx.oncomplete = () => resolve({ updatedCount });
+      tx.onerror = () => reject(tx.error || new Error('Failed to mark shots as exported'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
+  }
+
+  async clearExportedOnly() {
+    await this.init();
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      let deletedCount = 0;
+      let remainingCount = 0;
+      const deletedIds = [];
+
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (!cursor) return;
+        const rec = cursor.value;
+        if (rec && rec.exportedToAlbum === true) {
+          deletedIds.push(cursor.primaryKey);
+          const delReq = cursor.delete();
+          delReq.onsuccess = () => {
+            deletedCount += 1;
+          };
+        } else {
+          remainingCount += 1;
+        }
+        cursor.continue();
+      };
+
+      tx.oncomplete = () => {
+        for (const id of deletedIds) {
+          this._fileCache.delete(id);
+        }
+        resolve({ deletedCount, remainingCount });
+      };
+      cursorReq.onerror = () => reject(cursorReq.error || new Error('Failed to clear exported shots'));
+      tx.onerror = () => reject(tx.error || new Error('Failed to clear exported shots'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    });
   }
 
   async listAll() {
@@ -247,14 +555,15 @@ export class PhotoVault {
   }
 
   /**
-   * Synchronously trigger iOS Share Sheet (or desktop download fallback) inside a user tap gesture.
+   * Synchronously trigger iOS Share Sheet (or direct download fallback) inside a user tap gesture.
    * IMPORTANT: This method is intentionally NOT async and performs ZERO awaits before navigator.share({ files }).
    *
    * @param {Array<File|{file?: File, blob?: Blob, filename?: string, timestampMs?: number}>} fileObjects
    * @param {string} fallbackFilenamePrefix
+   * @param {{preferDirectDownload?: boolean}} options
    * @returns {Promise<{status: 'shared'|'downloaded'|'cancelled'|'empty'|'error', count: number, error?: Error}>}
    */
-  shareFilesInGesture(fileObjects, fallbackFilenamePrefix = 'ying-leng-tai') {
+  shareFilesInGesture(fileObjects, fallbackFilenamePrefix = 'ying-leng-tai', options = {}) {
     const input = Array.isArray(fileObjects) ? fileObjects : [fileObjects];
     const files = [];
 
@@ -265,7 +574,7 @@ export class PhotoVault {
         files.push(item);
       } else if (item.file && typeof File !== 'undefined' && item.file instanceof File) {
         files.push(item.file);
-      } else if (item.blob instanceof Blob) {
+      } else if (typeof Blob !== 'undefined' && item.blob instanceof Blob) {
         const name = item.filename || `${fallbackFilenamePrefix}_${i + 1}.jpg`;
         files.push(
           new File([item.blob], name, {
@@ -278,6 +587,11 @@ export class PhotoVault {
 
     if (files.length === 0) {
       return Promise.resolve({ status: 'empty', count: 0 });
+    }
+
+    if (options && options.preferDirectDownload === true) {
+      this._downloadFilesFallback(files, fallbackFilenamePrefix);
+      return Promise.resolve({ status: 'downloaded', count: files.length });
     }
 
     const supportsShare =
@@ -310,6 +624,9 @@ export class PhotoVault {
             return { status: 'downloaded', count: files.length, error: err };
           });
       } catch (err) {
+        if (err && err.name === 'AbortError') {
+          return Promise.resolve({ status: 'cancelled', count: 0 });
+        }
         this._downloadFilesFallback(files, fallbackFilenamePrefix);
         return Promise.resolve({ status: 'downloaded', count: files.length, error: err });
       }
